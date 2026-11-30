@@ -28,7 +28,13 @@ const orderItemSchema = z.object({
 
 const createOrderSchema = z.object({
   customer_name: z.string().min(2, 'Nama minimal 2 karakter').max(50),
-  customer_phone: z.string().min(8, 'Nomor HP tidak valid').max(20),
+  customer_phone: z
+    .string()
+    .trim()
+    .refine(
+      (val) => /^(08|628)\d{8,13}$/.test(val.replace(/\D/g, '')),
+      'Nomor WhatsApp harus valid (awalan 08 atau 628, minimal 10 digit)'
+    ),
   table_number: z.string().max(20).nullable().optional(),
   pickup_type: z.enum(['AMBIL_SENDIRI', 'DRIVER_OJOL']),
   is_asap: z.boolean(),

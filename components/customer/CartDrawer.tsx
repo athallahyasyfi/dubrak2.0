@@ -15,6 +15,7 @@ export function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const tableNumber = searchParams ? searchParams.get('table') : null;
+  const isOutletMode = Boolean(tableNumber || searchParams?.get('mode') === 'outlet');
 
   const { items, updateQuantity, clearCart, totalAmount, totalCount } = useCart();
 
@@ -51,6 +52,11 @@ export function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
       return;
     }
 
+    if (!/^(08|628)\d{8,13}$/.test(customerPhone.replace(/\D/g, ''))) {
+      setErrorMsg('Nomor WhatsApp harus valid (awalan 08 atau 628, minimal 10 digit).');
+      return;
+    }
+
     if (!isAsap && !scheduledTime.trim()) {
       setErrorMsg('Silakan tentukan jam pengambilan pesanan.');
       return;
@@ -71,7 +77,7 @@ export function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
         pickup_type: 'AMBIL_SENDIRI' as PickupType,
         is_asap: isAsap,
         pickup_scheduled_time: isAsap ? null : scheduledTime,
-        payment_method: paymentMethod,
+        payment_method: isOutletMode ? paymentMethod : 'QRIS',
         notes: notes.trim() || null,
         items: items.map((item) => ({
           menu_item_id: item.menuItemId,
@@ -357,17 +363,17 @@ export function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
                   )}
                 </div>
 
-                {/* Metode Pembayaran: QRIS vs Tunai */}
+                {/* Metode Pembayaran: QRIS (Online) vs QRIS + Tunai (Outlet) */}
                 <div className="space-y-1.5 pt-1">
                   <label className="text-xs font-medium text-[#44403C] block">
                     Metode Pembayaran <span className="text-[#D9381E]">*</span>
                   </label>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className={`grid gap-2 ${isOutletMode ? 'grid-cols-2' : 'grid-cols-1'}`}>
                     <button
                       type="button"
                       onClick={() => setPaymentMethod('QRIS')}
                       className={`p-2.5 rounded-md border text-left flex items-start gap-2 transition ${
-                        paymentMethod === 'QRIS'
+                        !isOutletMode || paymentMethod === 'QRIS'
                           ? 'border-[#D9381E] bg-[#FCEAE6] text-[#D9381E]'
                           : 'border-[#DCD2CB] bg-[#FAF6F3] text-[#57534E] hover:bg-white'
                       }`}
@@ -381,23 +387,25 @@ export function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
                       </div>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMethod('CASH')}
-                      className={`p-2.5 rounded-md border text-left flex items-start gap-2 transition ${
-                        paymentMethod === 'CASH'
-                          ? 'border-[#D9381E] bg-[#FCEAE6] text-[#D9381E]'
-                          : 'border-[#DCD2CB] bg-[#FAF6F3] text-[#57534E] hover:bg-white'
-                      }`}
-                    >
-                      <Banknote className="w-4 h-4 mt-0.5 shrink-0" />
-                      <div>
-                        <span className="font-semibold text-xs block leading-tight">Tunai / Cash</span>
-                        <span className="text-[10px] text-[#78716C] block leading-tight mt-0.5">
-                          Bayar saat ambil / di tempat
-                        </span>
-                      </div>
-                    </button>
+                    {isOutletMode && (
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod('CASH')}
+                        className={`p-2.5 rounded-md border text-left flex items-start gap-2 transition ${
+                          paymentMethod === 'CASH'
+                            ? 'border-[#D9381E] bg-[#FCEAE6] text-[#D9381E]'
+                            : 'border-[#DCD2CB] bg-[#FAF6F3] text-[#57534E] hover:bg-white'
+                        }`}
+                      >
+                        <Banknote className="w-4 h-4 mt-0.5 shrink-0" />
+                        <div>
+                          <span className="font-semibold text-xs block leading-tight">Tunai / Cash</span>
+                          <span className="text-[10px] text-[#78716C] block leading-tight mt-0.5">
+                            Bayar saat ambil / di tempat
+                          </span>
+                        </div>
+                      </button>
+                    )}
                   </div>
                 </div>
 

@@ -165,6 +165,32 @@ test('POST /api/orders recalculates total on server and enforces required modifi
   assert.equal(okBody.order.total_amount, 60000);
   assert.equal(okBody.order.items[0].subtotal, 60000);
 
+  // Invalid phone number -> 400
+  const badPhoneRes = await ordersApi.POST(
+    new Request('http://localhost/api/orders', {
+      method: 'POST',
+      headers: { 'x-forwarded-for': '10.0.0.3', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        customer_name: 'Budi',
+        customer_phone: '002183913',
+        pickup_type: 'AMBIL_SENDIRI',
+        is_asap: true,
+        payment_method: 'QRIS',
+        items: [
+          {
+            menu_item_id: 'menu-test-1',
+            item_name: 'Ayam Dubrak Test',
+            base_price: 20000,
+            quantity: 1,
+            subtotal: 20000,
+            modifiers: [{ group_title: 'Pilihan Sambal', option_name: 'Sambal Pedas', price: 0, quantity: 1 }],
+          },
+        ],
+      }),
+    })
+  );
+  assert.equal(badPhoneRes.status, 400);
+
   // Unauthenticated GET /api/orders without id -> 401
   const listRes = await ordersApi.GET(new Request('http://localhost/api/orders'));
   assert.equal(listRes.status, 401);
