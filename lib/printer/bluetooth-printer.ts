@@ -199,8 +199,6 @@ export class BluetoothThermalPrinter {
     parts.push(ESC, 0x45, 0x01); // Bold on
     parts.push(...encoder.encode(formatLine('Total Bayar', `Rp ${formatRupiah(order.total_amount)}`) + '\n'));
     parts.push(...encoder.encode(formatLine('Metode Bayar', order.payment_method || 'CASH') + '\n'));
-    const statusLabel = order.status === 'MENUNGGU_BAYAR' ? 'BELUM BAYAR' : 'LUNAS';
-    parts.push(...encoder.encode(formatLine('Status', statusLabel) + '\n'));
     parts.push(ESC, 0x45, 0x00); // Bold off
 
     // Catatan Global Pesanan

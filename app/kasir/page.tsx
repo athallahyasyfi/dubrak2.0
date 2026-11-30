@@ -300,8 +300,6 @@ function KasirDashboardContent() {
         prev.map((o) => (o.id === updatedOrder.id ? updatedOrder : o))
       );
 
-      await handlePrintReceipt(updatedOrder);
-
       setSelectedOrderForPayment(null);
       setCashReceived('');
     } catch (err: any) {
@@ -786,8 +784,7 @@ function KasirDashboardContent() {
                 onClick={handleConfirmPayment}
                 className="flex-1 bg-[#D9381E] hover:bg-[#C02E16] text-white font-semibold py-2 px-3 rounded-md text-xs flex items-center justify-center gap-1.5 transition disabled:opacity-50"
               >
-                <Printer className="w-3.5 h-3.5" />
-                <span>{isProcessingPayment ? 'Mencetak...' : 'Lunas & Cetak Struk'}</span>
+                <span>{isProcessingPayment ? 'Menyimpan...' : 'Konfirmasi Lunas'}</span>
               </button>
             </div>
           </div>
