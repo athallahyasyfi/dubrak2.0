@@ -23,14 +23,14 @@ import {
 
 const getTodayWIB = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
 
-function buildCustomerWaUrl(order: Order, targetStatus: OrderStatus = order.status): string | null {
+function buildCustomerWaUrl(order: Order): string | null {
   let digits = (order.customer_phone || '').replace(/\D/g, '');
   if (digits.startsWith('00')) digits = digits.slice(2);
   if (digits.startsWith('0')) digits = '62' + digits.slice(1);
   else if (digits.startsWith('8')) digits = '62' + digits;
   if (digits.length < 9) return null;
 
-  const isDone = targetStatus === 'SIAP_DIAMBIL' || targetStatus === 'SELESAI';
+  const isDone = order.status === 'SIAP_DIAMBIL' || order.status === 'SELESAI';
   const msg = isDone
     ? `Halo Kak ${order.customer_name}, pesanan Ayam Dubrak! dengan nomor *${order.queue_code}* sudah *SIAP DIAMBIL* ya. Silakan diambil di outlet. Terima kasih!`
     : `Halo Kak ${order.customer_name}, kami dari Ayam Dubrak! ingin mengonfirmasi pesanan *${order.queue_code}*.`;
@@ -633,14 +633,10 @@ function KasirDashboardContent() {
 
                       {isCooking && (
                         <button
-                          onClick={() => {
-                            const waUrl = buildCustomerWaUrl(order, 'SIAP_DIAMBIL');
-                            if (waUrl) window.open(waUrl, '_blank', 'noopener,noreferrer');
-                            handleUpdateStatus(order.id, 'SIAP_DIAMBIL');
-                          }}
+                          onClick={() => handleUpdateStatus(order.id, 'SIAP_DIAMBIL')}
                           className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2 px-3 rounded-md text-xs transition"
                         >
-                          Siap Diambil & WA
+                          Siap Diambil
                         </button>
                       )}
 
@@ -660,12 +656,23 @@ function KasirDashboardContent() {
                             href={waUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="p-2 rounded-md border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 transition"
+                            className="px-3 py-2 rounded-md bg-[#25D366] hover:bg-[#20BD5A] text-white font-semibold text-xs flex items-center gap-1.5 transition shrink-0"
                             title="Kirim WhatsApp ke Pelanggan"
                           >
-                            <MessageCircle className="w-4 h-4" />
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            <span>WA</span>
                           </a>
-                        ) : null;
+                        ) : (
+                          <button
+                            type="button"
+                            disabled
+                            className="px-3 py-2 rounded-md bg-stone-200 text-stone-400 font-semibold text-xs flex items-center gap-1.5 cursor-not-allowed shrink-0"
+                            title="Nomor WhatsApp pelanggan tidak valid"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            <span>WA</span>
+                          </button>
+                        );
                       })()}
 
                       <button
