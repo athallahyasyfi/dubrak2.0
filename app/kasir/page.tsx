@@ -60,6 +60,13 @@ function KasirDashboardContent() {
 
   // Audio permission unlock on first click
   const [audioUnlocked, setAudioUnlocked] = useState(false);
+  const [isNativeAndroid, setIsNativeAndroid] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && (window as any).AndroidKasir) {
+      setIsNativeAndroid(true);
+    }
+  }, []);
 
   // Register Service Worker & Notifikasi Tablet
   useEffect(() => {
@@ -143,6 +150,9 @@ function KasirDashboardContent() {
     for (const o of newOrders) {
       seenOrderIdsRef.current.add(o.id);
     }
+
+    // Jika dibuka dari APK Android Kasir, alarm & auto-print ditangani native Foreground Service
+    if (typeof window !== 'undefined' && (window as any).AndroidKasir) return;
 
     const pendingOrders = newOrders.filter((o) => o.status === 'MENUNGGU_BAYAR');
     if (pendingOrders.length === 0) return;
@@ -261,6 +271,12 @@ function KasirDashboardContent() {
 
   const handlePrintReceipt = async (order: Order) => {
     try {
+      const nativeBridge = typeof window !== 'undefined' ? (window as any).AndroidKasir : null;
+      if (nativeBridge?.printOrder) {
+        nativeBridge.printOrder(JSON.stringify(order));
+        return;
+      }
+
       const printer = getBluetoothPrinter();
       if (!printer.isConnected()) {
         const confirmConnect = confirm('Printer Bluetooth belum terhubung. Hubungkan sekarang?');
@@ -376,77 +392,81 @@ function KasirDashboardContent() {
 
           {/* Quick Hardware & Automation Controls */}
           <div className="flex flex-wrap items-center gap-2">
-            {/* Sakelar Auto-Print */}
-            <button
-              onClick={() => setAutoPrintOnNewOrder((v) => !v)}
-              className={`px-3 py-1.5 rounded-md border text-xs font-medium flex items-center gap-1.5 transition ${
-                autoPrintOnNewOrder
-                  ? 'border-[#D9381E] bg-[#FCEAE6] text-[#D9381E] font-semibold'
-                  : 'border-[#DCD2CB] text-[#78716C] bg-white'
-              }`}
-              title="Sakelar Auto-Print otomatis saat ada pesanan baru masuk"
-            >
-              <Zap className="w-3.5 h-3.5" />
-              <span>Auto-Print: {autoPrintOnNewOrder ? 'Aktif' : 'Nonaktif'}</span>
-            </button>
-
-            {/* Audio Toggle */}
-            <button
-              onClick={() => setSoundEnabled((v) => !v)}
-              className={`px-3 py-1.5 rounded-md border text-xs font-medium flex items-center gap-1.5 transition ${
-                soundEnabled
-                  ? 'border-[#DCD2CB] bg-[#FAF6F3] text-[#1C1917]'
-                  : 'border-[#E6DCD5] text-[#78716C]'
-              }`}
-              title="Notifikasi Suara Pesanan Masuk"
-            >
-              {soundEnabled ? <Volume2 className="w-3.5 h-3.5 text-emerald-600" /> : <VolumeX className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">{soundEnabled ? 'Suara Aktif' : 'Bisu'}</span>
-            </button>
-
-            {/* Notifikasi Tablet Background (ShopeeFood / Grab / GoFood) */}
-            {notificationPermission === 'granted' ? (
-              <div
-                className="px-3 py-1.5 rounded-md border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-semibold flex items-center gap-1.5"
-                title="Notifikasi tablet aktif saat membuka aplikasi lain"
-              >
-                <Bell className="w-3.5 h-3.5 text-emerald-600" />
-                <span className="hidden sm:inline">Notif Tablet Aktif</span>
-              </div>
-            ) : (
-              <button
-                onClick={requestNotificationPermission}
-                className="px-3 py-1.5 rounded-md border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold flex items-center gap-1.5 transition"
-                title="Aktifkan notifikasi & getar saat tablet membuka ShopeeFood, Grab, atau GoFood"
-              >
-                <Bell className="w-3.5 h-3.5 text-amber-600 animate-bounce" />
-                <span>Aktifkan Notif Tablet</span>
-              </button>
-            )}
-
-            {/* Bluetooth Printer Connection */}
-            {printerConnected ? (
-              <div className="flex items-center gap-2 bg-[#FAF6F3] border border-[#DCD2CB] px-3 py-1.5 rounded-md text-xs">
-                <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                <span className="font-semibold text-[#1C1917] truncate max-w-[130px]">
-                  {printerDeviceName || 'Printer 58mm'}
-                </span>
+            {!isNativeAndroid && (
+              <>
+                {/* Sakelar Auto-Print */}
                 <button
-                  onClick={handleDisconnectBluetooth}
-                  className="text-[11px] text-[#78716C] hover:text-red-600 transition ml-1"
+                  onClick={() => setAutoPrintOnNewOrder((v) => !v)}
+                  className={`px-3 py-1.5 rounded-md border text-xs font-medium flex items-center gap-1.5 transition ${
+                    autoPrintOnNewOrder
+                      ? 'border-[#D9381E] bg-[#FCEAE6] text-[#D9381E] font-semibold'
+                      : 'border-[#DCD2CB] text-[#78716C] bg-white'
+                  }`}
+                  title="Sakelar Auto-Print otomatis saat ada pesanan baru masuk"
                 >
-                  Lepas
+                  <Zap className="w-3.5 h-3.5" />
+                  <span>Auto-Print: {autoPrintOnNewOrder ? 'Aktif' : 'Nonaktif'}</span>
                 </button>
-              </div>
-            ) : (
-              <button
-                onClick={handleConnectBluetooth}
-                disabled={connectingPrinter}
-                className="bg-[#1C1917] hover:bg-[#292524] text-white px-3 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 transition disabled:opacity-50"
-              >
-                <Bluetooth className="w-3.5 h-3.5" />
-                <span>{connectingPrinter ? 'Menghubungkan...' : 'Hubungkan Printer'}</span>
-              </button>
+
+                {/* Audio Toggle */}
+                <button
+                  onClick={() => setSoundEnabled((v) => !v)}
+                  className={`px-3 py-1.5 rounded-md border text-xs font-medium flex items-center gap-1.5 transition ${
+                    soundEnabled
+                      ? 'border-[#DCD2CB] bg-[#FAF6F3] text-[#1C1917]'
+                      : 'border-[#E6DCD5] text-[#78716C]'
+                  }`}
+                  title="Notifikasi Suara Pesanan Masuk"
+                >
+                  {soundEnabled ? <Volume2 className="w-3.5 h-3.5 text-emerald-600" /> : <VolumeX className="w-3.5 h-3.5" />}
+                  <span className="hidden sm:inline">{soundEnabled ? 'Suara Aktif' : 'Bisu'}</span>
+                </button>
+
+                {/* Notifikasi Tablet Background (ShopeeFood / Grab / GoFood) */}
+                {notificationPermission === 'granted' ? (
+                  <div
+                    className="px-3 py-1.5 rounded-md border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-semibold flex items-center gap-1.5"
+                    title="Notifikasi tablet aktif saat membuka aplikasi lain"
+                  >
+                    <Bell className="w-3.5 h-3.5 text-emerald-600" />
+                    <span className="hidden sm:inline">Notif Tablet Aktif</span>
+                  </div>
+                ) : (
+                  <button
+                    onClick={requestNotificationPermission}
+                    className="px-3 py-1.5 rounded-md border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold flex items-center gap-1.5 transition"
+                    title="Aktifkan notifikasi & getar saat tablet membuka ShopeeFood, Grab, atau GoFood"
+                  >
+                    <Bell className="w-3.5 h-3.5 text-amber-600 animate-bounce" />
+                    <span>Aktifkan Notif Tablet</span>
+                  </button>
+                )}
+
+                {/* Bluetooth Printer Connection */}
+                {printerConnected ? (
+                  <div className="flex items-center gap-2 bg-[#FAF6F3] border border-[#DCD2CB] px-3 py-1.5 rounded-md text-xs">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                    <span className="font-semibold text-[#1C1917] truncate max-w-[130px]">
+                      {printerDeviceName || 'Printer 58mm'}
+                    </span>
+                    <button
+                      onClick={handleDisconnectBluetooth}
+                      className="text-[11px] text-[#78716C] hover:text-red-600 transition ml-1"
+                    >
+                      Lepas
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    onClick={handleConnectBluetooth}
+                    disabled={connectingPrinter}
+                    className="bg-[#1C1917] hover:bg-[#292524] text-white px-3 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 transition disabled:opacity-50"
+                  >
+                    <Bluetooth className="w-3.5 h-3.5" />
+                    <span>{connectingPrinter ? 'Menghubungkan...' : 'Hubungkan Printer'}</span>
+                  </button>
+                )}
+              </>
             )}
 
             {/* Refresh */}

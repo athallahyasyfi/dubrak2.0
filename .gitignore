@@ -44,3 +44,10 @@ next-env.d.ts
 # local staff credentials store & menu data
 /data/staff-credentials.json
 /data/menu-data.json
+
+# android kasir build artifacts
+/android-kasir/.gradle
+/android-kasir/build
+/android-kasir/app/build
+/android-kasir/local.properties
+*.apk
