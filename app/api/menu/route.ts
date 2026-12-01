@@ -208,6 +208,8 @@ export async function PUT(request: Request) {
             is_available: availabilityByOptId.has(opt.id) ? availabilityByOptId.get(opt.id)! : opt.is_available,
           })),
         }));
+      } else {
+        delete updatePayload.modifier_groups;
       }
     }
 

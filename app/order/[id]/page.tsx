@@ -3,7 +3,7 @@
 import React, { useEffect, useState, Suspense } from 'react';
 import { useParams } from 'next/navigation';
 import { Order } from '@/types';
-import { AlertCircle, MapPin, ArrowLeft, Send, MessageCircle, QrCode, Banknote } from 'lucide-react';
+import { AlertCircle, MapPin, ArrowLeft, MessageCircle, QrCode, Banknote } from 'lucide-react';
 import Link from 'next/link';
 
 function OrderDetailContent() {
@@ -14,24 +14,36 @@ function OrderDetailContent() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const fetchOrder = async () => {
-    if (!orderId) return;
-    try {
-      const res = await fetch(`/api/orders?id=${orderId}`);
-      if (!res.ok) throw new Error('Pesanan tidak ditemukan');
-      const data = await res.json();
-      setOrder(data.order);
-    } catch (e: any) {
-      setError(e.message || 'Gagal memuat pesanan');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
+    if (!orderId) return;
+    let active = true;
+    let timer: ReturnType<typeof setInterval> | null = null;
+
+    const fetchOrder = async () => {
+      try {
+        const res = await fetch(`/api/orders?id=${orderId}`);
+        if (!res.ok) throw new Error('Pesanan tidak ditemukan');
+        const data = await res.json();
+        if (!active) return;
+        setOrder(data.order);
+        setError('');
+        if ((data.order?.status === 'SELESAI' || data.order?.status === 'BATAL') && timer) {
+          clearInterval(timer);
+          timer = null;
+        }
+      } catch (e: any) {
+        if (active) setError(e.message || 'Gagal memuat pesanan');
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+
     fetchOrder();
-    const interval = setInterval(fetchOrder, 4000);
-    return () => clearInterval(interval);
+    timer = setInterval(fetchOrder, 4000);
+    return () => {
+      active = false;
+      if (timer) clearInterval(timer);
+    };
   }, [orderId]);
 
   if (loading) {
@@ -45,7 +57,7 @@ function OrderDetailContent() {
     );
   }
 
-  if (error || !order) {
+  if (!order) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#FAF6F3] p-4">
         <div className="max-w-md w-full bg-white rounded-lg p-6 text-center space-y-4 border border-[#E6DCD5] shadow-xs">
