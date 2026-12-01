@@ -101,7 +101,8 @@ export function MenuItemModal({ item, onClose, onAddToCart }: MenuItemModalProps
   const canSubmit = () => {
     if (!item.modifier_groups) return true;
     for (const group of item.modifier_groups) {
-      if (group.is_required && group.max_selection === 1) {
+      const hasAvailableOptions = group.options.some((o) => o.is_available !== false);
+      if (group.is_required && group.max_selection === 1 && hasAvailableOptions) {
         if (!selectedSingles[group.id]) return false;
       }
     }

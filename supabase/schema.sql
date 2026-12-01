@@ -121,17 +121,12 @@ USING (true)
 WITH CHECK (true);
 
 -- Hak Akses Tabel Orders:
--- 1. Publik bisa membuat pesanan baru (INSERT)
-CREATE POLICY "Public can insert orders" 
-ON orders FOR INSERT 
-WITH CHECK (true);
+-- Semua baca/tulis tabel orders dilakukan lewat API Next.js (service_role key) agar harga,
+-- jam operasional, dan data pribadi pelanggan (nama & WA) tidak bisa diakses langsung dari browser.
+DROP POLICY IF EXISTS "Public can insert orders" ON orders;
+DROP POLICY IF EXISTS "Public can view own order" ON orders;
 
--- 2. Publik bisa membaca pesanan miliknya berdasarkan ID
-CREATE POLICY "Public can view own order" 
-ON orders FOR SELECT 
-USING (true);
-
--- 3. Staff/Kasir terautentikasi bisa melihat dan mengupdate status pesanan
+-- Staff/Kasir terautentikasi bisa melihat, mengupdate, dan menghapus pesanan
 CREATE POLICY "Authenticated staff can update orders" 
 ON orders FOR UPDATE 
 TO authenticated 

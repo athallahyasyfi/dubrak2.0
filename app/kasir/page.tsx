@@ -6,7 +6,6 @@ import { MenuItem, Order, OrderStatus } from '@/types';
 import { getBluetoothPrinter } from '@/lib/printer/bluetooth-printer';
 import { playNotificationSound } from '@/lib/audio/beep';
 import { StaffAuthGate } from '@/components/auth/StaffAuthGate';
-import { createClient } from '@/lib/supabase/client';
 import {
   Printer,
   Volume2,
@@ -211,32 +210,6 @@ function KasirDashboardContent() {
     fetchOrders();
     const interval = setInterval(fetchOrders, 4000);
     return () => clearInterval(interval);
-  }, [soundEnabled, autoPrintOnNewOrder]);
-
-  useEffect(() => {
-    if (process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
-      try {
-        const supabase = createClient();
-        const channel = supabase
-          .channel('realtime-orders')
-          .on(
-            'postgres_changes',
-            { event: 'INSERT', schema: 'public', table: 'orders' },
-            (payload: any) => {
-              const newOrder = payload.new as Order;
-              setOrders((prev) => (prev.some((o) => o.id === newOrder.id) ? prev : [newOrder, ...prev]));
-              notifyAndPrintNewOrders([newOrder]);
-            }
-          )
-          .subscribe();
-
-        return () => {
-          supabase.removeChannel(channel);
-        };
-      } catch (err) {
-        console.warn('Supabase Realtime not initialized:', err);
-      }
-    }
   }, [soundEnabled, autoPrintOnNewOrder]);
 
   useEffect(() => {
