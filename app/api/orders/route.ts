@@ -288,7 +288,7 @@ export async function POST(request: Request) {
         item_name: originalMenu.name,
         base_price: basePrice,
         quantity: item.quantity,
-        notes: item.notes || null,
+        notes: item.notes ? sanitizeInput(item.notes) : null,
         subtotal: itemSubtotal,
         modifiers: validModifiers,
       });

@@ -14,7 +14,6 @@ interface CartContextType {
     selectedModifiers: SelectedModifier[];
   }) => void;
   updateQuantity: (id: string, delta: number) => void;
-  removeItem: (id: string) => void;
   clearCart: () => void;
   totalCount: number;
   totalAmount: number;
@@ -87,10 +86,6 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
-  const removeItem = (id: string) => {
-    setItems((prev) => prev.filter((item) => item.id !== id));
-  };
-
   const clearCart = () => {
     setItems([]);
   };
@@ -104,7 +99,6 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         items,
         addItem,
         updateQuantity,
-        removeItem,
         clearCart,
         totalCount,
         totalAmount,
