@@ -64,12 +64,12 @@ CREATE TABLE IF NOT EXISTS daily_queue_counters (
   last_number INT NOT NULL DEFAULT 0
 );
 
--- 5. FUNCTION & TRIGGER NOMOR ANTREAN OTOMATIS (#001, #002...)
+-- 5. FUNCTION & TRIGGER NOMOR ANTREAN OTOMATIS HARIAN WIB (#DB-001, #DB-002...)
 CREATE OR REPLACE FUNCTION generate_daily_queue_number()
 RETURNS TRIGGER AS $$
 DECLARE
   current_cnt INT;
-  today_date DATE := CURRENT_DATE;
+  today_date DATE := (NOW() AT TIME ZONE 'Asia/Jakarta')::DATE;
 BEGIN
   INSERT INTO daily_queue_counters (order_date, last_number)
   VALUES (today_date, 1)
@@ -77,7 +77,7 @@ BEGIN
   DO UPDATE SET last_number = daily_queue_counters.last_number + 1
   RETURNING last_number INTO current_cnt;
 
-  NEW.queue_code := '#DB-' || FLOOR(100 + RANDOM() * 900)::TEXT;
+  NEW.queue_code := '#DB-' || LPAD(current_cnt::TEXT, 3, '0');
   RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;

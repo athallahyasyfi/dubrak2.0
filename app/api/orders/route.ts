@@ -323,7 +323,7 @@ export async function POST(request: Request) {
       const { data: dbOrder, error: orderErr } = await supabase
         .from('orders')
         .insert({
-          queue_code: newOrder.queue_code,
+          queue_code: '',
           customer_name: newOrder.customer_name,
           customer_phone: newOrder.customer_phone,
           table_number: newOrder.table_number,

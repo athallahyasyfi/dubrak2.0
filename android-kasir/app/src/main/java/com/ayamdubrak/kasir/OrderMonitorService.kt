@@ -216,7 +216,14 @@ class OrderMonitorService : Service() {
             for (order in newPendingOrders) {
                 showOrderNotification(order)
                 if (autoPrint && printerMac.isNotBlank()) {
-                    EscPosPrinter.printOrder(this, printerMac, order)
+                    val printRes = EscPosPrinter.printOrder(this, printerMac, order)
+                    if (printRes.isFailure) {
+                        showPrintErrorNotification(
+                            order.optString("id", ""),
+                            order.optString("queue_code", "#DB"),
+                            printRes.exceptionOrNull()?.message ?: "Cek koneksi printer Bluetooth"
+                        )
+                    }
                 }
             }
         } catch (_: Exception) {
@@ -254,6 +261,7 @@ class OrderMonitorService : Service() {
     private fun showOrderNotification(order: JSONObject) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val queueCode = order.optString("queue_code", "#DB")
+        val notifId = order.optString("id", queueCode).hashCode()
         val name = order.optString("customer_name", "Pelanggan")
         val total = order.optLong("total_amount", 0L)
         val totalFmt = NumberFormat.getInstance(Locale("id", "ID")).format(total)
@@ -263,7 +271,7 @@ class OrderMonitorService : Service() {
         }
         val pi = PendingIntent.getActivity(
             this,
-            queueCode.hashCode(),
+            notifId,
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -279,6 +287,33 @@ class OrderMonitorService : Service() {
             .setContentIntent(pi)
             .build()
 
-        nm.notify(queueCode.hashCode(), notif)
+        nm.notify(notifId, notif)
+    }
+
+    private fun showPrintErrorNotification(orderId: String, queueCode: String, reason: String) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val notifId = "err_${orderId.ifBlank { queueCode }}".hashCode()
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            this,
+            notifId,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notif = NotificationCompat.Builder(this, CHANNEL_ORDER_ALARM)
+            .setSmallIcon(R.drawable.ic_notif)
+            .setContentTitle("Gagal Cetak Otomatis $queueCode")
+            .setContentText("$reason — silakan cetak manual di layar kasir.")
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+
+        nm.notify(notifId, notif)
     }
 }

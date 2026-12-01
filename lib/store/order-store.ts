@@ -52,12 +52,15 @@ export function deleteLocalOrder(id: string): boolean {
 }
 
 export function generateLocalDailyQueueCode(): { queueNumber: number; queueCode: string } {
-  // Nomor pesanan acak/random 3-digit (contoh: #DB-482, #DB-719)
-  const randomNum = Math.floor(100 + Math.random() * 900);
-  const queueCode = `#DB-${randomNum}`;
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+  if (!global.__GLOBAL_DAILY_COUNTER__ || global.__GLOBAL_DAILY_COUNTER__.date !== today) {
+    global.__GLOBAL_DAILY_COUNTER__ = { date: today, counter: 0 };
+  }
+  global.__GLOBAL_DAILY_COUNTER__.counter += 1;
+  const num = global.__GLOBAL_DAILY_COUNTER__.counter;
 
   return {
-    queueNumber: randomNum,
-    queueCode,
+    queueNumber: num,
+    queueCode: `#DB-${String(num).padStart(3, '0')}`,
   };
 }
