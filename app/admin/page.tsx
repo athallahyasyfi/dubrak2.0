@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { MenuItem, Category, Order, ModifierGroup, ModifierOption } from '@/types';
-import { ArrowLeft, Plus, Edit2, Trash2, X, Check, Layers, Tag, Banknote, CreditCard, Upload, ArrowUp, ArrowDown } from 'lucide-react';
+import { ArrowLeft, Plus, Edit2, Trash2, X, Check, Layers, Tag, Banknote, CreditCard, Upload, ArrowUp, ArrowDown, Power } from 'lucide-react';
 import Link from 'next/link';
 import { StaffAuthGate } from '@/components/auth/StaffAuthGate';
 
@@ -17,6 +17,11 @@ function AdminDashboardContent() {
   const [loading, setLoading] = useState(true);
   const [paymentFilter, setPaymentFilter] = useState<'ALL' | 'CASH' | 'QRIS'>('ALL');
   const [dateFilter, setDateFilter] = useState<string>(getTodayWIB);
+
+  // Sakelar Buka / Tutup Toko (Khusus Admin)
+  const [storeManualClosed, setStoreManualClosed] = useState(false);
+  const [storeWithinHours, setStoreWithinHours] = useState(true);
+  const [togglingStore, setTogglingStore] = useState(false);
 
   // Modal CRUD State Menu
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -135,6 +140,15 @@ function AdminDashboardContent() {
 
   useEffect(() => {
     fetchMenuData();
+    fetch('/api/store-status', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data) {
+          setStoreManualClosed(Boolean(data.manualClosed));
+          setStoreWithinHours(Boolean(data.withinHours));
+        }
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -444,6 +458,60 @@ function AdminDashboardContent() {
     }
   };
 
+  const handleToggleStore = async () => {
+    const nextClosed = !storeManualClosed;
+    const msg = nextClosed
+      ? 'Tutup pemesanan online sekarang? Pelanggan tidak akan bisa membuat pesanan sampai dibuka kembali.'
+      : 'Buka kembali pemesanan online sekarang?';
+    if (!confirm(msg)) return;
+
+    setTogglingStore(true);
+    try {
+      const res = await fetch('/api/store-status', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ manualClosed: nextClosed }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal mengubah status toko');
+      setStoreManualClosed(Boolean(data.manualClosed));
+      setStoreWithinHours(Boolean(data.withinHours));
+    } catch (err: any) {
+      alert(err.message || 'Gagal mengubah status toko');
+    } finally {
+      setTogglingStore(false);
+    }
+  };
+
+  const toggleAdminModifierStock = async (item: MenuItem, groupId: string, optionId: string) => {
+    const updatedGroups = (item.modifier_groups || []).map((g) =>
+      g.id === groupId
+        ? {
+            ...g,
+            options: g.options.map((opt) =>
+              opt.id === optionId ? { ...opt, is_available: opt.is_available === false } : opt
+            ),
+          }
+        : g
+    );
+    try {
+      const res = await fetch('/api/menu', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: item.id, modifier_groups: updatedGroups }),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.error || 'Gagal mengubah stok opsi');
+      }
+      setMenuItems((prev) =>
+        prev.map((m) => (m.id === item.id ? { ...m, modifier_groups: updatedGroups } : m))
+      );
+    } catch (err: any) {
+      alert(err.message);
+    }
+  };
+
   const moveMenuItem = async (index: number, direction: -1 | 1) => {
     const targetIndex = index + direction;
     if (targetIndex < 0 || targetIndex >= menuItems.length) return;
@@ -513,7 +581,33 @@ function AdminDashboardContent() {
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              onClick={handleToggleStore}
+              disabled={togglingStore}
+              className={`px-3 py-1.5 rounded-md border text-xs font-semibold flex items-center gap-1.5 transition disabled:opacity-50 ${
+                storeManualClosed
+                  ? 'border-red-300 bg-red-50 text-red-700 hover:bg-red-100'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+              }`}
+              title={
+                storeManualClosed
+                  ? 'Toko ditutup manual. Klik untuk membuka kembali (jam operasional 09:45–18:45 WIB).'
+                  : storeWithinHours
+                    ? 'Toko sedang buka (09:45–18:45 WIB). Klik untuk tutup manual.'
+                    : 'Di luar jam operasional (09:45–18:45 WIB). Klik untuk mengunci tutup manual.'
+              }
+            >
+              <Power className="w-3.5 h-3.5" />
+              <span>
+                {storeManualClosed
+                  ? 'Toko Tutup'
+                  : storeWithinHours
+                    ? 'Toko Buka'
+                    : 'Tutup (Jam)'}
+              </span>
+            </button>
+
             <div className="flex bg-[#FAF6F3] p-1 rounded-md border border-[#E6DCD5]">
               <button
                 onClick={() => setActiveTab('menu')}
@@ -621,16 +715,19 @@ function AdminDashboardContent() {
                             </div>
                             <div className="flex flex-wrap gap-1 mt-1">
                               {g.options.map((opt) => (
-                                <span
+                                <button
+                                  type="button"
                                   key={opt.id}
-                                  className={`px-1.5 py-0.5 rounded text-[10px] border ${
+                                  onClick={() => toggleAdminModifierStock(item, g.id, opt.id)}
+                                  title={opt.is_available !== false ? 'Klik untuk tandai Habis' : 'Klik untuk tandai Tersedia'}
+                                  className={`px-1.5 py-0.5 rounded text-[10px] border transition ${
                                     opt.is_available !== false
-                                      ? 'bg-[#FAF6F3] text-[#44403C] border-[#E6DCD5]'
-                                      : 'bg-stone-100 text-stone-400 border-stone-200 line-through'
+                                      ? 'bg-[#FAF6F3] text-[#44403C] border-[#E6DCD5] hover:border-red-300'
+                                      : 'bg-red-50 text-red-600 border-red-200 line-through'
                                   }`}
                                 >
-                                  {opt.name} {opt.price > 0 && `(+${opt.price / 1000}k)`}
-                                </span>
+                                  {opt.name} {opt.price > 0 && `(+${opt.price / 1000}k)`} {opt.is_available === false && '(Habis)'}
+                                </button>
                               ))}
                             </div>
                           </div>
@@ -645,11 +742,11 @@ function AdminDashboardContent() {
                       onClick={() => toggleItemAvailability(item.id, item.is_available)}
                       className={`px-2.5 py-1 rounded text-[11px] font-semibold transition border ${
                         item.is_available
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                          : 'bg-red-50 text-red-700 border-red-200'
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                          : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
                       }`}
                     >
-                      {item.is_available ? 'Aktif' : 'Non-aktif'}
+                      {item.is_available ? 'Tersedia' : 'Habis'}
                     </button>
 
                     <div className="flex items-center gap-1">

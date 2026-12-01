@@ -17,9 +17,9 @@ export async function GET() {
 export async function PATCH(request: Request) {
   try {
     const session = await getServerSession();
-    if (!session) {
+    if (!session || session.role !== 'admin') {
       return NextResponse.json(
-        { error: 'Akses ditolak. Silakan login sebagai kasir atau admin.' },
+        { error: 'Akses ditolak. Khusus Admin.' },
         { status: 401 }
       );
     }

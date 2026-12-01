@@ -20,7 +20,6 @@ import {
   MessageCircle,
   Plus,
   Package,
-  Power,
 } from 'lucide-react';
 
 const getTodayWIB = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
@@ -57,11 +56,6 @@ function KasirDashboardContent() {
   // Konfirmasi bayar 1 klik
   const [confirmingOrderId, setConfirmingOrderId] = useState<string | null>(null);
 
-  // Sakelar Buka / Tutup Toko
-  const [storeManualClosed, setStoreManualClosed] = useState(false);
-  const [storeWithinHours, setStoreWithinHours] = useState(true);
-  const [togglingStore, setTogglingStore] = useState(false);
-
   // Modal Stok Menu & Sambal/Add-on
   const [isStockModalOpen, setIsStockModalOpen] = useState(false);
   const [stockMenus, setStockMenus] = useState<MenuItem[]>([]);
@@ -76,15 +70,6 @@ function KasirDashboardContent() {
     if (typeof window !== 'undefined' && (window as any).AndroidKasir) {
       setIsNativeAndroid(true);
     }
-    fetch('/api/store-status', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data) {
-          setStoreManualClosed(Boolean(data.manualClosed));
-          setStoreWithinHours(Boolean(data.withinHours));
-        }
-      })
-      .catch(() => {});
   }, []);
 
   // Register Service Worker & Notifikasi Tablet
@@ -337,31 +322,6 @@ function KasirDashboardContent() {
     }
   };
 
-  const handleToggleStore = async () => {
-    const nextClosed = !storeManualClosed;
-    const msg = nextClosed
-      ? 'Tutup pemesanan online sekarang? Pelanggan tidak akan bisa membuat pesanan sampai dibuka kembali.'
-      : 'Buka kembali pemesanan online sekarang?';
-    if (!confirm(msg)) return;
-
-    setTogglingStore(true);
-    try {
-      const res = await fetch('/api/store-status', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ manualClosed: nextClosed }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal mengubah status toko');
-      setStoreManualClosed(Boolean(data.manualClosed));
-      setStoreWithinHours(Boolean(data.withinHours));
-    } catch (err: any) {
-      alert(err.message || 'Gagal mengubah status toko');
-    } finally {
-      setTogglingStore(false);
-    }
-  };
-
   const openStockModal = async () => {
     setIsStockModalOpen(true);
     setStockLoading(true);
@@ -511,33 +471,6 @@ function KasirDashboardContent() {
             >
               <Package className="w-3.5 h-3.5 text-[#D9381E]" />
               <span>Stok Menu</span>
-            </button>
-
-            {/* Sakelar Buka / Tutup Toko */}
-            <button
-              onClick={handleToggleStore}
-              disabled={togglingStore}
-              className={`px-3 py-1.5 rounded-md border text-xs font-semibold flex items-center gap-1.5 transition disabled:opacity-50 ${
-                storeManualClosed
-                  ? 'border-red-300 bg-red-50 text-red-700 hover:bg-red-100'
-                  : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-              }`}
-              title={
-                storeManualClosed
-                  ? 'Toko ditutup manual. Klik untuk membuka kembali (jam operasional 09:45–18:45 WIB).'
-                  : storeWithinHours
-                    ? 'Toko sedang buka (09:45–18:45 WIB). Klik untuk tutup manual.'
-                    : 'Di luar jam operasional (09:45–18:45 WIB). Klik untuk mengunci tutup manual.'
-              }
-            >
-              <Power className="w-3.5 h-3.5" />
-              <span>
-                {storeManualClosed
-                  ? 'Toko Tutup'
-                  : storeWithinHours
-                    ? 'Toko Buka'
-                    : 'Tutup (Jam)'}
-              </span>
             </button>
 
             {!isNativeAndroid && (

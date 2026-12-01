@@ -60,7 +60,7 @@ export async function getStoreStatus(): Promise<StoreStatus> {
   const withinHours = isWithinOperatingHours();
   const isOpen = !manualClosed && withinHours;
   const reason = manualClosed
-    ? 'Outlet sedang ditutup sementara oleh kasir.'
+    ? 'Outlet sedang ditutup sementara.'
     : !withinHours
       ? `Outlet sedang tutup. Jam pemesanan: ${STORE_OPEN_TIME} – ${STORE_CLOSE_TIME} WIB.`
       : null;
