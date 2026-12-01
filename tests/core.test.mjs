@@ -8,10 +8,13 @@ import { registerHooks } from 'node:module';
 
 const ROOT = process.cwd();
 
-// Minimal ESM resolver & type-stub loader so Node 24 can import Next.js TypeScript modules directly in tests
+// Minimal ESM resolver & stubs so Node 24 can test Next.js route handlers directly
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (specifier === 'next/headers' || specifier === 'next/server') {
+    if (specifier === 'next/headers') {
+      return { shortCircuit: true, url: 'dubrak-test://next-headers' };
+    }
+    if (specifier === 'next/server') {
       return nextResolve(`${specifier}.js`, context);
     }
     if (specifier.startsWith('@/')) {
@@ -25,6 +28,20 @@ registerHooks({
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
+    if (url === 'dubrak-test://next-headers') {
+      return {
+        format: 'module',
+        shortCircuit: true,
+        source: `export async function cookies() {
+          return {
+            get(name) {
+              const val = global.__TEST_COOKIES__?.[name];
+              return val ? { name, value: val } : undefined;
+            },
+          };
+        }`,
+      };
+    }
     if (url.endsWith('/types/index.ts')) {
       const src = fs.readFileSync(new URL(url), 'utf8');
       const stubs = [...src.matchAll(/^export (?:type|interface) (\w+)/gm)].map(
@@ -83,8 +100,10 @@ global.__GLOBAL_MENU_ITEMS__ = [
 const auth = await import('../lib/security/auth-store.ts');
 const storeStatus = await import('../lib/store/store-status.ts');
 const ordersApi = await import('../app/api/orders/route.ts');
+const menuApi = await import('../app/api/menu/route.ts');
 
 test('Store operating hours (09:45 - 18:45 WIB) and manual close toggle', async () => {
+  global.__TEST_COOKIES__ = {};
   global.__STORE_MANUAL_CLOSED__ = false;
 
   global.__TEST_CLOCK__ = '2026-12-01T09:44:00+07:00';
@@ -159,6 +178,9 @@ test('HMAC session token: valid, tampered, and expired checks', () => {
 });
 
 test('POST /api/orders recalculates total on server and enforces required modifiers', async () => {
+  global.__TEST_COOKIES__ = {};
+  global.__TEST_CLOCK__ = '2026-12-01T12:00:00+07:00';
+
   // Missing required sambal -> 400
   const missingReqRes = await ordersApi.POST(
     new Request('http://localhost/api/orders', {
@@ -250,4 +272,89 @@ test('POST /api/orders recalculates total on server and enforces required modifi
   // Public customer GET /api/orders?id=... -> 200
   const detailRes = await ordersApi.GET(new Request(`http://localhost/api/orders?id=${okBody.order.id}`));
   assert.equal(detailRes.status, 200);
+});
+
+test('Kasir walk-in order auth guard and kasir menu stock role restriction', async () => {
+  // Unauthenticated caller pretending source: 'kasir' after hours -> still 403
+  global.__TEST_COOKIES__ = {};
+  global.__TEST_CLOCK__ = '2026-12-01T20:00:00+07:00';
+  const fakeKasirRes = await ordersApi.POST(
+    new Request('http://localhost/api/orders', {
+      method: 'POST',
+      headers: { 'x-forwarded-for': '10.0.0.4', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        source: 'kasir',
+        customer_name: '',
+        customer_phone: '',
+        pickup_type: 'AMBIL_SENDIRI',
+        is_asap: true,
+        payment_method: 'CASH',
+        items: [
+          {
+            menu_item_id: 'menu-test-1',
+            item_name: 'Ayam Dubrak Test',
+            base_price: 20000,
+            quantity: 1,
+            subtotal: 20000,
+            modifiers: [{ group_title: 'Pilihan Sambal', option_name: 'Sambal Pedas', price: 0, quantity: 1 }],
+          },
+        ],
+      }),
+    })
+  );
+  assert.equal(fakeKasirRes.status, 403);
+
+  // Authenticated kasir session -> allowed after hours with blank name/phone, directly DIPROSES
+  const kasirToken = auth.createSignedSessionToken('kasir', 'kasir', true);
+  global.__TEST_COOKIES__ = { [auth.SESSION_COOKIE_NAME]: kasirToken };
+  const realKasirRes = await ordersApi.POST(
+    new Request('http://localhost/api/orders', {
+      method: 'POST',
+      headers: { 'x-forwarded-for': '10.0.0.4', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        source: 'kasir',
+        customer_name: '',
+        customer_phone: '',
+        pickup_type: 'AMBIL_SENDIRI',
+        is_asap: true,
+        payment_method: 'CASH',
+        items: [
+          {
+            menu_item_id: 'menu-test-1',
+            item_name: 'Ayam Dubrak Test',
+            base_price: 20000,
+            quantity: 1,
+            subtotal: 20000,
+            modifiers: [{ group_title: 'Pilihan Sambal', option_name: 'Sambal Pedas', price: 0, quantity: 1 }],
+          },
+        ],
+      }),
+    })
+  );
+  assert.equal(realKasirRes.status, 201);
+  const kasirOrder = (await realKasirRes.json()).order;
+  assert.equal(kasirOrder.status, 'DIPROSES');
+  assert.equal(kasirOrder.customer_name, 'Pelanggan Kasir');
+  assert.equal(kasirOrder.customer_phone, '-');
+
+  // Kasir role trying to alter menu price via PUT /api/menu -> 403
+  const priceEditRes = await menuApi.PUT(
+    new Request('http://localhost/api/menu', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'menu-test-1', base_price: 100 }),
+    })
+  );
+  assert.equal(priceEditRes.status, 403);
+
+  // Kasir role toggling stock availability -> 200
+  const stockEditRes = await menuApi.PUT(
+    new Request('http://localhost/api/menu', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'menu-test-1', is_available: false }),
+    })
+  );
+  assert.equal(stockEditRes.status, 200);
+  global.__TEST_COOKIES__ = {};
 });

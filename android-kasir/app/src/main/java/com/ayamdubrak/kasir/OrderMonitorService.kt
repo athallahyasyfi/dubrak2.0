@@ -180,7 +180,15 @@ class OrderMonitorService : Service() {
                     val id = o.optString("id", "")
                     if (id.isNotBlank()) seenSet.add(id)
                 }
-                prefs.edit()
+                val editor = prefs.edit()
+                for (key in prefs.all.keys) {
+                    if ((key.startsWith("seen_ids_") || key.startsWith("seen_init_")) &&
+                        key != seenKey && key != initializedKey
+                    ) {
+                        editor.remove(key)
+                    }
+                }
+                editor
                     .putStringSet(seenKey, seenSet)
                     .putBoolean(initializedKey, true)
                     .apply()

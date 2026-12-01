@@ -147,15 +147,17 @@ async function getActiveCatalog(): Promise<MenuItem[]> {
   if (process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
     try {
       const supabase = createAdminClient();
-      const { data: dbMenus, error } = await supabase.from('menus').select('*');
+      const { data: dbMenus, error } = await supabase
+        .from('menus')
+        .select('id, name, category, price, is_available, modifier_groups');
       if (!error && Array.isArray(dbMenus) && dbMenus.length > 0) {
         return dbMenus.map((m: any) => ({
           id: m.id,
           name: m.name,
           category_id: m.category || '',
-          description: m.description,
+          description: null,
           base_price: m.price,
-          image_url: m.image_url,
+          image_url: null,
           is_available: m.is_available ?? true,
           modifier_groups: m.modifier_groups || [],
         }));
