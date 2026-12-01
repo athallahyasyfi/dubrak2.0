@@ -5,17 +5,21 @@ import { useCart } from '@/context/CartContext';
 import { PickupType } from '@/types';
 import { X, Trash2, Plus, Minus, ShoppingBag, ArrowRight, Banknote, QrCode } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { getBluetoothPrinter } from '@/lib/printer/bluetooth-printer';
 
 interface CartDrawerProps {
   isOpen: boolean;
   onClose: () => void;
+  isStoreClosed?: boolean;
+  closedReason?: string | null;
 }
 
-export function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
+export function CartDrawer({ isOpen, onClose, isStoreClosed = false, closedReason }: CartDrawerProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const tableNumber = searchParams ? searchParams.get('table') : null;
-  const isOutletMode = Boolean(tableNumber || searchParams?.get('mode') === 'outlet');
+  const isKasirMode = searchParams?.get('mode') === 'kasir';
+  const isOutletMode = Boolean(tableNumber || searchParams?.get('mode') === 'outlet' || isKasirMode);
 
   const { items, updateQuantity, clearCart, totalAmount, totalCount } = useCart();
 
@@ -24,7 +28,7 @@ export function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
   const [isAsap, setIsAsap] = useState(true);
   const [scheduledTime, setScheduledTime] = useState('');
   const [notes, setNotes] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<'QRIS' | 'CASH'>('QRIS');
+  const [paymentMethod, setPaymentMethod] = useState<'QRIS' | 'CASH'>(isKasirMode ? 'CASH' : 'QRIS');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -42,19 +46,26 @@ export function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
     e.preventDefault();
     setErrorMsg('');
 
-    if (!customerName.trim()) {
-      setErrorMsg('Nama pemesan wajib diisi.');
+    if (isStoreClosed && !isKasirMode) {
+      setErrorMsg(closedReason || 'Outlet sedang tutup.');
       return;
     }
 
-    if (!customerPhone.trim()) {
-      setErrorMsg('Nomor WhatsApp wajib diisi.');
-      return;
-    }
+    if (!isKasirMode) {
+      if (!customerName.trim()) {
+        setErrorMsg('Nama pemesan wajib diisi.');
+        return;
+      }
 
-    if (!/^(08|628)\d{8,13}$/.test(customerPhone.replace(/\D/g, ''))) {
-      setErrorMsg('Nomor WhatsApp harus valid (awalan 08 atau 628, minimal 10 digit).');
-      return;
+      if (!customerPhone.trim()) {
+        setErrorMsg('Nomor WhatsApp wajib diisi.');
+        return;
+      }
+
+      if (!/^(08|628)\d{8,13}$/.test(customerPhone.replace(/\D/g, ''))) {
+        setErrorMsg('Nomor WhatsApp harus valid (awalan 08 atau 628, minimal 10 digit).');
+        return;
+      }
     }
 
     if (!isAsap && !scheduledTime.trim()) {
@@ -71,6 +82,7 @@ export function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
 
     try {
       const payload = {
+        source: isKasirMode ? 'kasir' : 'customer',
         customer_name: customerName.trim(),
         customer_phone: customerPhone.trim(),
         table_number: tableNumber || null,
@@ -108,9 +120,21 @@ export function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
         throw new Error(data.error || 'Gagal mengirim pesanan');
       }
 
+      if (isKasirMode && data.order) {
+        const nativeBridge = typeof window !== 'undefined' ? (window as any).AndroidKasir : null;
+        if (nativeBridge?.printOrder) {
+          nativeBridge.printOrder(JSON.stringify(data.order));
+        } else {
+          const printer = getBluetoothPrinter();
+          if (printer.isConnected()) {
+            printer.printReceipt(data.order).catch(() => {});
+          }
+        }
+      }
+
       clearCart();
       onClose();
-      router.push(`/order/${data.order.id}`);
+      router.push(isKasirMode ? '/kasir' : `/order/${data.order.id}`);
     } catch (err: any) {
       console.error('Order submission error:', err);
       setErrorMsg(err.message || 'Terjadi kesalahan sistem.');
@@ -248,12 +272,12 @@ export function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
                 {/* Nama */}
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-[#44403C] block">
-                    Nama Pemesan <span className="text-[#D9381E]">*</span>
+                    Nama Pemesan {isKasirMode ? <span className="text-[#78716C] font-normal">(Opsional)</span> : <span className="text-[#D9381E]">*</span>}
                   </label>
                   <input
                     type="text"
-                    required
-                    placeholder="Nama"
+                    required={!isKasirMode}
+                    placeholder={isKasirMode ? 'Opsional (default: Pelanggan Kasir)' : 'Nama'}
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
                     className="w-full px-3 py-2 text-xs rounded-md border border-[#DCD2CB] bg-[#FAF6F3] text-[#1C1917] focus:bg-white focus:outline-hidden focus:border-[#D9381E] transition"
@@ -263,12 +287,12 @@ export function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
                 {/* WhatsApp */}
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-[#44403C] block">
-                    Nomor WhatsApp <span className="text-[#D9381E]">*</span>
+                    Nomor WhatsApp {isKasirMode ? <span className="text-[#78716C] font-normal">(Opsional)</span> : <span className="text-[#D9381E]">*</span>}
                   </label>
                   <input
                     type="tel"
-                    required
-                    placeholder="08xxxxxxxxxx"
+                    required={!isKasirMode}
+                    placeholder={isKasirMode ? 'Opsional (kosongkan jika tidak ada)' : '08xxxxxxxxxx'}
                     value={customerPhone}
                     onChange={(e) => setCustomerPhone(e.target.value)}
                     className="w-full px-3 py-2 text-xs rounded-md border border-[#DCD2CB] bg-[#FAF6F3] text-[#1C1917] focus:bg-white focus:outline-hidden focus:border-[#D9381E] font-mono transition"
@@ -440,14 +464,16 @@ export function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
             <button
               type="submit"
               form="checkout-form"
-              disabled={isSubmitting}
+              disabled={isSubmitting || (isStoreClosed && !isKasirMode)}
               className="w-full bg-[#D9381E] hover:bg-[#C02E16] text-white font-semibold py-3 px-4 rounded-md flex items-center justify-center gap-2 text-xs transition disabled:opacity-50"
             >
               {isSubmitting ? (
                 <span>Memproses Pesanan...</span>
+              ) : isStoreClosed && !isKasirMode ? (
+                <span>Outlet Sedang Tutup</span>
               ) : (
                 <>
-                  <span>Kirim Pesanan</span>
+                  <span>{isKasirMode ? 'Simpan Lunas & Cetak' : 'Kirim Pesanan'}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </>
               )}

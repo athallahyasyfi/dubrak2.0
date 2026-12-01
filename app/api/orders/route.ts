@@ -7,6 +7,7 @@ import { createAdminClient } from '@/lib/supabase/server';
 import { checkOrderRateLimit } from '@/lib/security/rate-limit';
 import { sanitizeInput } from '@/lib/security/sanitize';
 import { getServerSession } from '@/lib/security/auth-store';
+import { getStoreStatus } from '@/lib/store/store-status';
 
 // Zod Schema untuk validasi & sanitasi input (OWASP Compliance)
 const orderItemModifierSchema = z.object({
@@ -26,6 +27,16 @@ const orderItemSchema = z.object({
   modifiers: z.array(orderItemModifierSchema).optional(),
 });
 
+const baseOrderFields = {
+  table_number: z.string().max(20).nullable().optional(),
+  pickup_type: z.enum(['AMBIL_SENDIRI', 'DRIVER_OJOL']),
+  is_asap: z.boolean(),
+  pickup_scheduled_time: z.string().nullable().optional(),
+  payment_method: z.enum(['CASH', 'QRIS']).optional().default('QRIS'),
+  notes: z.string().max(300).nullable().optional(),
+  items: z.array(orderItemSchema).min(1, 'Pesanan minimal memiliki 1 menu'),
+};
+
 const createOrderSchema = z.object({
   customer_name: z.string().min(2, 'Nama minimal 2 karakter').max(50),
   customer_phone: z
@@ -35,13 +46,13 @@ const createOrderSchema = z.object({
       (val) => /^(08|628)\d{8,13}$/.test(val.replace(/\D/g, '')),
       'Nomor WhatsApp harus valid (awalan 08 atau 628, minimal 10 digit)'
     ),
-  table_number: z.string().max(20).nullable().optional(),
-  pickup_type: z.enum(['AMBIL_SENDIRI', 'DRIVER_OJOL']),
-  is_asap: z.boolean(),
-  pickup_scheduled_time: z.string().nullable().optional(),
-  payment_method: z.enum(['CASH', 'QRIS']).optional().default('QRIS'),
-  notes: z.string().max(300).nullable().optional(),
-  items: z.array(orderItemSchema).min(1, 'Pesanan minimal memiliki 1 menu'),
+  ...baseOrderFields,
+});
+
+const createKasirOrderSchema = z.object({
+  customer_name: z.string().max(50).optional().default(''),
+  customer_phone: z.string().max(20).optional().default(''),
+  ...baseOrderFields,
 });
 
 const updateOrderSchema = z.object({
@@ -158,21 +169,38 @@ async function getActiveCatalog(): Promise<MenuItem[]> {
 
 export async function POST(request: Request) {
   try {
-    // Rate Limiting Anti-Spam (OWASP Guideline)
-    const clientIp = request.headers.get('x-forwarded-for')?.split(',')[0].trim() ||
-                     request.headers.get('x-real-ip') ||
-                     '127.0.0.1';
+    const rawBody = await request.json();
+    const staffSession = await getServerSession();
+    const isKasirOrder = Boolean(staffSession && rawBody?.source === 'kasir');
 
-    const rateLimitCheck = checkOrderRateLimit(clientIp);
-    if (!rateLimitCheck.allowed) {
-      return NextResponse.json({ error: rateLimitCheck.message }, { status: 429 });
+    if (!isKasirOrder) {
+      // Cek jam operasional (09:45 - 18:45 WIB) & sakelar buka/tutup toko
+      const storeStatus = await getStoreStatus();
+      if (!storeStatus.isOpen) {
+        return NextResponse.json(
+          { error: storeStatus.reason || 'Outlet sedang tutup.' },
+          { status: 403 }
+        );
+      }
+
+      // Rate Limiting Anti-Spam (OWASP Guideline)
+      const clientIp = request.headers.get('x-forwarded-for')?.split(',')[0].trim() ||
+                       request.headers.get('x-real-ip') ||
+                       '127.0.0.1';
+
+      const rateLimitCheck = checkOrderRateLimit(clientIp);
+      if (!rateLimitCheck.allowed) {
+        return NextResponse.json({ error: rateLimitCheck.message }, { status: 429 });
+      }
     }
 
-    const rawBody = await request.json();
-    const validated = createOrderSchema.parse(rawBody);
+    const validated = isKasirOrder
+      ? createKasirOrderSchema.parse(rawBody)
+      : createOrderSchema.parse(rawBody);
 
     // Sanitasi input string (Anti-XSS)
-    const sanitizedName = sanitizeInput(validated.customer_name);
+    const sanitizedName = sanitizeInput(validated.customer_name) || 'Pelanggan Kasir';
+    const sanitizedPhone = validated.customer_phone.trim() || '-';
     const sanitizedNotes = validated.notes ? sanitizeInput(validated.notes) : null;
 
     // Hitung ulang harga di sisi server (Anti-Tampering)
@@ -266,6 +294,9 @@ export async function POST(request: Request) {
 
     const orderId = `order-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
     const { queueNumber, queueCode } = generateLocalDailyQueueCode();
+    const nowIso = new Date().toISOString();
+    const initialStatus = isKasirOrder ? 'DIPROSES' : 'MENUNGGU_BAYAR';
+    const initialPaidAt = isKasirOrder ? nowIso : null;
 
     const newOrder: Order = {
       id: orderId,
@@ -273,16 +304,16 @@ export async function POST(request: Request) {
       queue_code: queueCode,
       table_number: validated.table_number || null,
       customer_name: sanitizedName,
-      customer_phone: validated.customer_phone,
+      customer_phone: sanitizedPhone,
       pickup_type: validated.pickup_type,
       is_asap: validated.is_asap,
       pickup_scheduled_time: validated.pickup_scheduled_time || null,
       notes: sanitizedNotes,
-      status: 'MENUNGGU_BAYAR',
+      status: initialStatus,
       total_amount: calculatedTotal,
-      payment_method: validated.payment_method || 'QRIS',
-      paid_at: null,
-      created_at: new Date().toISOString(),
+      payment_method: validated.payment_method || (isKasirOrder ? 'CASH' : 'QRIS'),
+      paid_at: initialPaidAt,
+      created_at: nowIso,
       items: validatedItems.map((i) => ({ ...i, order_id: orderId })),
     };
 
@@ -301,7 +332,8 @@ export async function POST(request: Request) {
           pickup_scheduled_time: newOrder.pickup_scheduled_time,
           payment_method: newOrder.payment_method,
           notes: newOrder.notes,
-          status: 'MENUNGGU_BAYAR',
+          status: initialStatus,
+          paid_at: initialPaidAt,
           total_amount: calculatedTotal,
           items: validatedItems,
         })

@@ -27,7 +27,8 @@ export function MenuItemModal({ item, onClose, onAddToCart }: MenuItemModalProps
     if (item.modifier_groups) {
       for (const group of item.modifier_groups) {
         if (group.is_required && group.max_selection === 1 && group.options.length > 0) {
-          initial[group.id] = group.options[0].id;
+          const firstAvail = group.options.find((o) => o.is_available !== false);
+          if (firstAvail) initial[group.id] = firstAvail.id;
         }
       }
     }

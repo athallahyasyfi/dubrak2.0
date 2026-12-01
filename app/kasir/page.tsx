@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Order, OrderStatus } from '@/types';
+import Link from 'next/link';
+import { MenuItem, Order, OrderStatus } from '@/types';
 import { getBluetoothPrinter } from '@/lib/printer/bluetooth-printer';
 import { playNotificationSound } from '@/lib/audio/beep';
 import { StaffAuthGate } from '@/components/auth/StaffAuthGate';
@@ -12,13 +13,14 @@ import {
   VolumeX,
   RefreshCw,
   Bluetooth,
-  CreditCard,
-  Banknote,
   X,
   Zap,
   Clock,
   Bell,
   MessageCircle,
+  Plus,
+  Package,
+  Power,
 } from 'lucide-react';
 
 const getTodayWIB = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
@@ -52,11 +54,19 @@ function KasirDashboardContent() {
   const swRegistrationRef = useRef<ServiceWorkerRegistration | null>(null);
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermission>('default');
 
-  // Modal Pembayaran Kasir
-  const [selectedOrderForPayment, setSelectedOrderForPayment] = useState<Order | null>(null);
-  const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'QRIS'>('CASH');
-  const [cashReceived, setCashReceived] = useState<string>('');
-  const [isProcessingPayment, setIsProcessingPayment] = useState(false);
+  // Konfirmasi bayar 1 klik
+  const [confirmingOrderId, setConfirmingOrderId] = useState<string | null>(null);
+
+  // Sakelar Buka / Tutup Toko
+  const [storeManualClosed, setStoreManualClosed] = useState(false);
+  const [storeWithinHours, setStoreWithinHours] = useState(true);
+  const [togglingStore, setTogglingStore] = useState(false);
+
+  // Modal Stok Menu & Sambal/Add-on
+  const [isStockModalOpen, setIsStockModalOpen] = useState(false);
+  const [stockMenus, setStockMenus] = useState<MenuItem[]>([]);
+  const [stockLoading, setStockLoading] = useState(false);
+  const [savingStockId, setSavingStockId] = useState<string | null>(null);
 
   // Audio permission unlock on first click
   const [audioUnlocked, setAudioUnlocked] = useState(false);
@@ -66,6 +76,15 @@ function KasirDashboardContent() {
     if (typeof window !== 'undefined' && (window as any).AndroidKasir) {
       setIsNativeAndroid(true);
     }
+    fetch('/api/store-status', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data) {
+          setStoreManualClosed(Boolean(data.manualClosed));
+          setStoreWithinHours(Boolean(data.withinHours));
+        }
+      })
+      .catch(() => {});
   }, []);
 
   // Register Service Worker & Notifikasi Tablet
@@ -292,36 +311,123 @@ function KasirDashboardContent() {
     }
   };
 
-  const handleConfirmPayment = async () => {
-    if (!selectedOrderForPayment) return;
-    setIsProcessingPayment(true);
-
+  const handleConfirmPayment = async (order: Order) => {
+    setConfirmingOrderId(order.id);
     try {
       const res = await fetch('/api/orders', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          id: selectedOrderForPayment.id,
+          id: order.id,
           status: 'DIPROSES',
-          payment_method: paymentMethod,
+          payment_method: order.payment_method || 'QRIS',
         }),
       });
 
       if (!res.ok) throw new Error('Gagal mengupdate status pembayaran');
 
       const data = await res.json();
-      const updatedOrder = data.order;
-
       setOrders((prev) =>
-        prev.map((o) => (o.id === updatedOrder.id ? updatedOrder : o))
+        prev.map((o) => (o.id === data.order.id ? data.order : o))
       );
-
-      setSelectedOrderForPayment(null);
-      setCashReceived('');
     } catch (err: any) {
       alert(`Error konfirmasi pembayaran: ${err.message}`);
     } finally {
-      setIsProcessingPayment(false);
+      setConfirmingOrderId(null);
+    }
+  };
+
+  const handleToggleStore = async () => {
+    const nextClosed = !storeManualClosed;
+    const msg = nextClosed
+      ? 'Tutup pemesanan online sekarang? Pelanggan tidak akan bisa membuat pesanan sampai dibuka kembali.'
+      : 'Buka kembali pemesanan online sekarang?';
+    if (!confirm(msg)) return;
+
+    setTogglingStore(true);
+    try {
+      const res = await fetch('/api/store-status', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ manualClosed: nextClosed }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal mengubah status toko');
+      setStoreManualClosed(Boolean(data.manualClosed));
+      setStoreWithinHours(Boolean(data.withinHours));
+    } catch (err: any) {
+      alert(err.message || 'Gagal mengubah status toko');
+    } finally {
+      setTogglingStore(false);
+    }
+  };
+
+  const openStockModal = async () => {
+    setIsStockModalOpen(true);
+    setStockLoading(true);
+    try {
+      const res = await fetch('/api/menu', { cache: 'no-store' });
+      const data = await res.json();
+      if (data.menuItems) setStockMenus(data.menuItems);
+    } catch (err) {
+      console.warn('Gagal memuat daftar stok menu:', err);
+    } finally {
+      setStockLoading(false);
+    }
+  };
+
+  const toggleMenuStock = async (item: MenuItem) => {
+    setSavingStockId(item.id);
+    const nextAvail = !item.is_available;
+    try {
+      const res = await fetch('/api/menu', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: item.id, is_available: nextAvail }),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.error || 'Gagal mengubah stok menu');
+      }
+      setStockMenus((prev) =>
+        prev.map((m) => (m.id === item.id ? { ...m, is_available: nextAvail } : m))
+      );
+    } catch (err: any) {
+      alert(err.message);
+    } finally {
+      setSavingStockId(null);
+    }
+  };
+
+  const toggleModifierStock = async (item: MenuItem, groupId: string, optionId: string) => {
+    setSavingStockId(optionId);
+    const updatedGroups = (item.modifier_groups || []).map((g) =>
+      g.id === groupId
+        ? {
+            ...g,
+            options: g.options.map((opt) =>
+              opt.id === optionId ? { ...opt, is_available: opt.is_available === false } : opt
+            ),
+          }
+        : g
+    );
+    try {
+      const res = await fetch('/api/menu', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: item.id, modifier_groups: updatedGroups }),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.error || 'Gagal mengubah stok opsi');
+      }
+      setStockMenus((prev) =>
+        prev.map((m) => (m.id === item.id ? { ...m, modifier_groups: updatedGroups } : m))
+      );
+    } catch (err: any) {
+      alert(err.message);
+    } finally {
+      setSavingStockId(null);
     }
   };
 
@@ -358,11 +464,6 @@ function KasirDashboardContent() {
     return true;
   });
 
-  const cashChange =
-    paymentMethod === 'CASH' && cashReceived && selectedOrderForPayment
-      ? Math.max(0, parseInt(cashReceived.replace(/\D/g, '') || '0') - selectedOrderForPayment.total_amount)
-      : 0;
-
   return (
     <div
       onClick={() => {
@@ -392,6 +493,53 @@ function KasirDashboardContent() {
 
           {/* Quick Hardware & Automation Controls */}
           <div className="flex flex-wrap items-center gap-2">
+            {/* Input Pesanan Walk-in oleh Kasir */}
+            <Link
+              href="/?mode=kasir"
+              className="px-3 py-1.5 rounded-md bg-[#D9381E] hover:bg-[#C02E16] text-white text-xs font-semibold flex items-center gap-1.5 transition"
+              title="Input pesanan manual untuk pembeli tanpa HP / walk-in"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Pesanan Baru</span>
+            </Link>
+
+            {/* Atur Stok Menu & Sambal/Add-on */}
+            <button
+              onClick={openStockModal}
+              className="px-3 py-1.5 rounded-md border border-[#DCD2CB] bg-white hover:bg-[#FAF6F3] text-[#1C1917] text-xs font-semibold flex items-center gap-1.5 transition"
+              title="Tandai menu, sambal, atau add-on habis (Out of Stock)"
+            >
+              <Package className="w-3.5 h-3.5 text-[#D9381E]" />
+              <span>Stok Menu</span>
+            </button>
+
+            {/* Sakelar Buka / Tutup Toko */}
+            <button
+              onClick={handleToggleStore}
+              disabled={togglingStore}
+              className={`px-3 py-1.5 rounded-md border text-xs font-semibold flex items-center gap-1.5 transition disabled:opacity-50 ${
+                storeManualClosed
+                  ? 'border-red-300 bg-red-50 text-red-700 hover:bg-red-100'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+              }`}
+              title={
+                storeManualClosed
+                  ? 'Toko ditutup manual. Klik untuk membuka kembali (jam operasional 09:45–18:45 WIB).'
+                  : storeWithinHours
+                    ? 'Toko sedang buka (09:45–18:45 WIB). Klik untuk tutup manual.'
+                    : 'Di luar jam operasional (09:45–18:45 WIB). Klik untuk mengunci tutup manual.'
+              }
+            >
+              <Power className="w-3.5 h-3.5" />
+              <span>
+                {storeManualClosed
+                  ? 'Toko Tutup'
+                  : storeWithinHours
+                    ? 'Toko Buka'
+                    : 'Tutup (Jam)'}
+              </span>
+            </button>
+
             {!isNativeAndroid && (
               <>
                 {/* Sakelar Auto-Print */}
@@ -629,7 +777,18 @@ function KasirDashboardContent() {
                   {/* Card Footer: Total Price & Actions */}
                   <div className="p-4 bg-[#FAF6F3] border-t border-[#EFE8E2] space-y-3">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-[#57534E] font-medium">Total Tagihan</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[#57534E] font-medium">Total</span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                            order.payment_method === 'CASH'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-blue-50 text-blue-700 border-blue-200'
+                          }`}
+                        >
+                          {order.payment_method === 'CASH' ? 'TUNAI' : 'QRIS'}
+                        </span>
+                      </div>
                       <span className="text-base font-mono font-bold text-[#1C1917] tabular-nums">
                         Rp {order.total_amount.toLocaleString('id-ID')}
                       </span>
@@ -638,14 +797,13 @@ function KasirDashboardContent() {
                     <div className="flex items-center gap-2">
                       {isUnpaid && (
                         <button
-                          onClick={() => {
-                            setSelectedOrderForPayment(order);
-                            setPaymentMethod(order.payment_method || 'CASH');
-                            setCashReceived(order.total_amount.toString());
-                          }}
-                          className="flex-1 bg-[#D9381E] hover:bg-[#C02E16] text-white font-semibold py-2 px-3 rounded-md text-xs transition"
+                          disabled={confirmingOrderId === order.id}
+                          onClick={() => handleConfirmPayment(order)}
+                          className="flex-1 bg-[#D9381E] hover:bg-[#C02E16] disabled:opacity-50 text-white font-semibold py-2 px-3 rounded-md text-xs transition"
                         >
-                          Terima Pembayaran
+                          {confirmingOrderId === order.id
+                            ? 'Memproses...'
+                            : `Terima Bayar (${order.payment_method === 'CASH' ? 'Tunai' : 'QRIS'})`}
                         </button>
                       )}
 
@@ -709,103 +867,95 @@ function KasirDashboardContent() {
         )}
       </main>
 
-      {/* MODAL TERIMA PEMBAYARAN KASIR */}
-      {selectedOrderForPayment && (
+      {/* MODAL STOK MENU & SAMBAL / ADD-ON (OUT OF STOCK) */}
+      {isStockModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-white rounded-lg max-w-sm w-full p-5 shadow-xl border border-[#E6DCD5] space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-[#EFE8E2]">
+          <div className="bg-white rounded-lg max-w-lg w-full max-h-[85vh] flex flex-col shadow-xl border border-[#E6DCD5] overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#EFE8E2] flex items-center justify-between">
               <div>
                 <h3 className="font-semibold text-sm text-[#1C1917]">
-                  Konfirmasi Pembayaran Kasir
+                  Atur Stok Menu &amp; Sambal / Add-on
                 </h3>
-                <span className="text-xs text-[#78716C]">
-                  Pesanan {selectedOrderForPayment.queue_code} — {selectedOrderForPayment.customer_name}
-                </span>
+                <p className="text-[11px] text-[#78716C]">
+                  Ketuk untuk menandai habis (Out of Stock) atau tersedia kembali.
+                </p>
               </div>
               <button
-                onClick={() => setSelectedOrderForPayment(null)}
-                className="p-1 rounded text-[#78716C] hover:text-[#1C1917]"
+                onClick={() => setIsStockModalOpen(false)}
+                className="p-1.5 rounded text-[#78716C] hover:text-[#1C1917]"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Total */}
-            <div className="bg-[#FAF6F3] p-3.5 rounded-md border border-[#E6DCD5] flex items-center justify-between">
-              <span className="text-xs text-[#57534E] font-medium">Total Tagihan</span>
-              <span className="text-lg font-mono font-bold text-[#D9381E] tabular-nums">
-                Rp {selectedOrderForPayment.total_amount.toLocaleString('id-ID')}
-              </span>
-            </div>
+            <div className="overflow-y-auto p-4 space-y-3 flex-1">
+              {stockLoading ? (
+                <p className="text-center text-xs text-[#78716C] py-8">Memuat daftar menu...</p>
+              ) : stockMenus.length === 0 ? (
+                <p className="text-center text-xs text-[#78716C] py-8">Belum ada menu.</p>
+              ) : (
+                stockMenus.map((item) => (
+                  <div
+                    key={item.id}
+                    className="p-3 rounded-lg border border-[#E6DCD5] bg-[#FAF6F3] space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className={`font-semibold text-xs block truncate ${item.is_available ? 'text-[#1C1917]' : 'text-stone-400 line-through'}`}>
+                          {item.name}
+                        </span>
+                        <span className="text-[11px] font-mono text-[#78716C]">
+                          Rp {item.base_price.toLocaleString('id-ID')}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={savingStockId === item.id}
+                        onClick={() => toggleMenuStock(item)}
+                        className={`px-3 py-1 rounded-md text-xs font-semibold border transition shrink-0 disabled:opacity-50 ${
+                          item.is_available
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                            : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
+                        }`}
+                      >
+                        {item.is_available ? 'Tersedia' : 'Habis'}
+                      </button>
+                    </div>
 
-            {/* Metode Bayar */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-[#44403C] block">Metode Pembayaran</label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('CASH')}
-                  className={`p-2.5 rounded-md border text-xs font-medium flex items-center justify-center gap-1.5 transition ${
-                    paymentMethod === 'CASH'
-                      ? 'border-[#D9381E] bg-[#FCEAE6] text-[#D9381E] font-semibold'
-                      : 'border-[#DCD2CB] text-[#57534E]'
-                  }`}
-                >
-                  <Banknote className="w-3.5 h-3.5" />
-                  <span>Tunai (Cash)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('QRIS')}
-                  className={`p-2.5 rounded-md border text-xs font-medium flex items-center justify-center gap-1.5 transition ${
-                    paymentMethod === 'QRIS'
-                      ? 'border-[#D9381E] bg-[#FCEAE6] text-[#D9381E] font-semibold'
-                      : 'border-[#DCD2CB] text-[#57534E]'
-                  }`}
-                >
-                  <CreditCard className="w-3.5 h-3.5" />
-                  <span>QRIS / Transfer</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Nominal Uang Tunai */}
-            {paymentMethod === 'CASH' && (
-              <div className="space-y-1.5 pt-1">
-                <label className="text-xs font-medium text-[#44403C] block">Uang Diterima</label>
-                <input
-                  type="number"
-                  placeholder="Nominal uang"
-                  value={cashReceived}
-                  onChange={(e) => setCashReceived(e.target.value)}
-                  className="w-full px-3 py-2 rounded-md border border-[#DCD2CB] bg-[#FAF6F3] text-sm font-mono font-semibold tabular-nums focus:bg-white focus:outline-hidden focus:border-[#D9381E]"
-                />
-                <div className="flex justify-between items-center text-xs pt-1 px-1">
-                  <span className="text-[#57534E]">Kembalian:</span>
-                  <span className="font-mono font-bold text-sm text-emerald-600 tabular-nums">
-                    Rp {cashChange.toLocaleString('id-ID')}
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {/* Submit */}
-            <div className="pt-2 flex gap-2">
-              <button
-                type="button"
-                onClick={() => setSelectedOrderForPayment(null)}
-                className="px-3.5 py-2 rounded-md border border-[#DCD2CB] text-xs font-medium text-[#57534E]"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                disabled={isProcessingPayment}
-                onClick={handleConfirmPayment}
-                className="flex-1 bg-[#D9381E] hover:bg-[#C02E16] text-white font-semibold py-2 px-3 rounded-md text-xs flex items-center justify-center gap-1.5 transition disabled:opacity-50"
-              >
-                <span>{isProcessingPayment ? 'Menyimpan...' : 'Konfirmasi Lunas'}</span>
-              </button>
+                    {item.modifier_groups && item.modifier_groups.length > 0 && (
+                      <div className="pt-2 border-t border-[#E6DCD5] space-y-1.5">
+                        {item.modifier_groups.map((grp) => (
+                          <div key={grp.id} className="space-y-1">
+                            <span className="text-[10px] font-semibold text-[#78716C] uppercase tracking-wide block">
+                              {grp.title}
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {grp.options.map((opt) => {
+                                const avail = opt.is_available !== false;
+                                return (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    disabled={savingStockId === opt.id}
+                                    onClick={() => toggleModifierStock(item, grp.id, opt.id)}
+                                    className={`px-2 py-1 rounded text-[11px] font-medium border transition disabled:opacity-50 ${
+                                      avail
+                                        ? 'bg-white text-[#1C1917] border-[#DCD2CB] hover:border-red-300'
+                                        : 'bg-red-50 text-red-600 border-red-200 line-through'
+                                    }`}
+                                  >
+                                    {opt.name} {!avail && '(Habis)'}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>

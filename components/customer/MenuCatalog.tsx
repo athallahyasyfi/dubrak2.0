@@ -1,32 +1,50 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { Category, MenuItem } from '@/types';
 import { useCart } from '@/context/CartContext';
 import { MenuItemModal } from './MenuItemModal';
 import { CartDrawer } from './CartDrawer';
-import { ShoppingBag, MapPin, Plus } from 'lucide-react';
+import { ShoppingBag, MapPin, Plus, ArrowLeft, Clock } from 'lucide-react';
+
+interface StoreStatusState {
+  isOpen: boolean;
+  openTime: string;
+  closeTime: string;
+  reason: string | null;
+}
 
 export function MenuCatalog() {
+  const searchParams = useSearchParams();
+  const isKasirMode = searchParams?.get('mode') === 'kasir';
+
   const { totalCount, totalAmount, addItem } = useCart();
   const [categories, setCategories] = useState<Category[]>([]);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [storeStatus, setStoreStatus] = useState<StoreStatusState | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [activeItemForModal, setActiveItemForModal] = useState<MenuItem | null>(null);
   const [isCartOpen, setIsCartOpen] = useState(false);
 
-  // Sync dengan menu terbaru dari database/admin
+  // Sync dengan menu terbaru & status buka/tutup toko
   useEffect(() => {
-    fetch('/api/menu')
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.categories) setCategories(data.categories);
-        if (data.menuItems) setMenuItems(data.menuItems);
+    Promise.all([
+      fetch('/api/menu').then((res) => res.json()),
+      fetch('/api/store-status', { cache: 'no-store' }).then((res) => res.json()).catch(() => null),
+    ])
+      .then(([menuData, statusData]) => {
+        if (menuData?.categories) setCategories(menuData.categories);
+        if (menuData?.menuItems) setMenuItems(menuData.menuItems);
+        if (statusData && typeof statusData.isOpen === 'boolean') setStoreStatus(statusData);
       })
       .catch((err) => console.warn(err))
       .finally(() => setLoading(false));
   }, []);
+
+  const isStoreClosed = !isKasirMode && storeStatus !== null && !storeStatus.isOpen;
 
   const filteredItems = selectedCategory === 'all'
     ? menuItems
@@ -34,6 +52,22 @@ export function MenuCatalog() {
 
   return (
     <div className="min-h-screen bg-[#FAF6F3] text-[#1C1917] pb-32">
+      {/* Banner Khusus Mode Input Kasir */}
+      {isKasirMode && (
+        <div className="bg-[#1C1917] text-white px-4 sm:px-6 py-2.5 text-xs">
+          <div className="max-w-2xl mx-auto flex items-center justify-between gap-2">
+            <span className="font-semibold text-amber-300">Mode Input Kasir (Walk-in / Tanpa HP)</span>
+            <Link
+              href="/kasir"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-white font-medium transition"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Kembali ke Kasir</span>
+            </Link>
+          </div>
+        </div>
+      )}
+
       {/* Header Form Kios */}
       <header className="bg-white border-b border-[#E6DCD5] px-4 sm:px-6 py-4 sticky top-0 z-30">
         <div className="max-w-2xl mx-auto flex items-center justify-between gap-4">
@@ -97,6 +131,18 @@ export function MenuCatalog() {
 
       {/* Daftar Menu */}
       <main className="max-w-2xl mx-auto px-4 sm:px-6 pt-5">
+        {isStoreClosed && (
+          <div className="mb-4 p-3.5 rounded-lg bg-red-50 border border-red-200 text-red-800 flex items-start gap-2.5 text-xs">
+            <Clock className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-bold block">Outlet Sedang Tutup</span>
+              <span className="text-red-700">
+                {storeStatus?.reason || `Jam pemesanan: ${storeStatus?.openTime} – ${storeStatus?.closeTime} WIB.`}
+              </span>
+            </div>
+          </div>
+        )}
+
         <div className="flex items-center justify-between mb-3.5">
           <h2 className="text-sm font-semibold text-[#1C1917]">
             Pilihan Menu Tersedia
@@ -167,12 +213,12 @@ export function MenuCatalog() {
 
                   <button
                     type="button"
-                    disabled={!item.is_available}
+                    disabled={!item.is_available || isStoreClosed}
                     onClick={() => setActiveItemForModal(item)}
                     className="px-3.5 py-2 rounded-md bg-[#D9381E] hover:bg-[#C02E16] disabled:bg-stone-200 disabled:text-stone-500 text-white font-semibold text-xs flex items-center gap-1.5 transition"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>{item.is_available ? 'Pilih' : 'Habis'}</span>
+                    <span>{!item.is_available ? 'Habis' : isStoreClosed ? 'Tutup' : 'Pilih'}</span>
                   </button>
                 </div>
               </div>
@@ -223,6 +269,8 @@ export function MenuCatalog() {
       <CartDrawer
         isOpen={isCartOpen}
         onClose={() => setIsCartOpen(false)}
+        isStoreClosed={isStoreClosed}
+        closedReason={storeStatus?.reason}
       />
     </div>
   );

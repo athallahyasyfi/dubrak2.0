@@ -81,7 +81,59 @@ global.__GLOBAL_MENU_ITEMS__ = [
 ];
 
 const auth = await import('../lib/security/auth-store.ts');
+const storeStatus = await import('../lib/store/store-status.ts');
 const ordersApi = await import('../app/api/orders/route.ts');
+
+test('Store operating hours (09:45 - 18:45 WIB) and manual close toggle', async () => {
+  global.__STORE_MANUAL_CLOSED__ = false;
+
+  global.__TEST_CLOCK__ = '2026-12-01T09:44:00+07:00';
+  assert.equal((await storeStatus.getStoreStatus()).isOpen, false);
+
+  global.__TEST_CLOCK__ = '2026-12-01T09:45:00+07:00';
+  assert.equal((await storeStatus.getStoreStatus()).isOpen, true);
+
+  global.__TEST_CLOCK__ = '2026-12-01T18:45:00+07:00';
+  assert.equal((await storeStatus.getStoreStatus()).isOpen, true);
+
+  global.__TEST_CLOCK__ = '2026-12-01T18:46:00+07:00';
+  assert.equal((await storeStatus.getStoreStatus()).isOpen, false);
+
+  // Customer order after closing time -> 403
+  const closedRes = await ordersApi.POST(
+    new Request('http://localhost/api/orders', {
+      method: 'POST',
+      headers: { 'x-forwarded-for': '10.0.0.9', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        customer_name: 'Budi',
+        customer_phone: '081234567890',
+        pickup_type: 'AMBIL_SENDIRI',
+        is_asap: true,
+        payment_method: 'QRIS',
+        items: [
+          {
+            menu_item_id: 'menu-test-1',
+            item_name: 'Ayam Dubrak Test',
+            base_price: 20000,
+            quantity: 1,
+            subtotal: 20000,
+            modifiers: [{ group_title: 'Pilihan Sambal', option_name: 'Sambal Pedas', price: 0, quantity: 1 }],
+          },
+        ],
+      }),
+    })
+  );
+  assert.equal(closedRes.status, 403);
+
+  // Manual close during open hours -> 403
+  global.__TEST_CLOCK__ = '2026-12-01T12:00:00+07:00';
+  await storeStatus.setStoreManualClosed(true);
+  assert.equal((await storeStatus.getStoreStatus()).isOpen, false);
+
+  // Reopen for subsequent tests
+  await storeStatus.setStoreManualClosed(false);
+  assert.equal((await storeStatus.getStoreStatus()).isOpen, true);
+});
 
 test('HMAC session token: valid, tampered, and expired checks', () => {
   const token = auth.createSignedSessionToken('admin', 'admin_test', true);

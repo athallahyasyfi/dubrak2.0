@@ -160,3 +160,18 @@ INSERT INTO menus (name, category, description, price, is_available, image_url) 
 ('Es Jeruk Peras Segar', 'Minuman', 'Jeruk peras murni asli, asam manis segar alami.', 6000, true, 'https://images.unsplash.com/photo-1613478223719-2ab802602423?auto=format&fit=crop&w=600&q=80'),
 ('Tahu & Tempe Goreng Krispi', 'Camilan', '1 porsi tahu dan tempe goreng gurih dengan bumbu meresap.', 7000, true, 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=600&q=80')
 ON CONFLICT DO NOTHING;
+
+-- ========================================================
+-- 6. TABEL PENGATURAN STATUS BUKA / TUTUP TOKO
+-- ========================================================
+CREATE TABLE IF NOT EXISTS store_settings (
+  id TEXT PRIMARY KEY DEFAULT 'default',
+  manual_closed BOOLEAN NOT NULL DEFAULT FALSE,
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE store_settings ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Public can view store settings"
+ON store_settings FOR SELECT
+USING (true);

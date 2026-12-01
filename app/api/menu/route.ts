@@ -122,13 +122,16 @@ export async function POST(request: Request) {
 export async function PUT(request: Request) {
   try {
     const session = await getServerSession();
-    if (!session || session.role !== 'admin') {
-      return NextResponse.json({ error: 'Akses ditolak. Khusus Admin.' }, { status: 401 });
+    if (!session) {
+      return NextResponse.json({ error: 'Akses ditolak. Silakan login terlebih dahulu.' }, { status: 401 });
     }
 
     const body = await request.json();
 
     if (Array.isArray(body.orderedIds)) {
+      if (session.role !== 'admin') {
+        return NextResponse.json({ error: 'Akses ditolak. Khusus Admin.' }, { status: 403 });
+      }
       const orderedIds: string[] = body.orderedIds;
       reorderLocalMenuItems(orderedIds);
       // shortcut: reuses menus.created_at to store sort order without a schema migration, upgrade to dedicated sort_order column if item creation timestamp is needed
@@ -157,6 +160,21 @@ export async function PUT(request: Request) {
       return NextResponse.json({ error: 'ID menu diperlukan' }, { status: 400 });
     }
 
+    const isStockOnlyUpdate =
+      name === undefined &&
+      category_id === undefined &&
+      description === undefined &&
+      base_price === undefined &&
+      image_url === undefined &&
+      (is_available !== undefined || modifier_groups !== undefined);
+
+    if (session.role !== 'admin' && !isStockOnlyUpdate) {
+      return NextResponse.json(
+        { error: 'Akses ditolak. Kasir hanya dapat mengubah status stok.' },
+        { status: 403 }
+      );
+    }
+
     const updatePayload: Partial<MenuItem> = {};
     if (name !== undefined) updatePayload.name = name;
     if (category_id !== undefined) updatePayload.category_id = category_id;
@@ -165,6 +183,33 @@ export async function PUT(request: Request) {
     if (image_url !== undefined) updatePayload.image_url = image_url;
     if (is_available !== undefined) updatePayload.is_available = is_available;
     if (modifier_groups !== undefined) updatePayload.modifier_groups = modifier_groups;
+
+    // Jika role kasir mengubah stok modifier, hanya izinkan update flag is_available (jaga harga & nama tetap asli)
+    if (session.role !== 'admin' && Array.isArray(modifier_groups)) {
+      let existingGroups: MenuItem['modifier_groups'] = getLocalMenuItems().find((m) => m.id === id)?.modifier_groups;
+      if (process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
+        const supabase = createAdminClient();
+        const { data } = await supabase.from('menus').select('modifier_groups').eq('id', id).maybeSingle();
+        if (data?.modifier_groups) existingGroups = data.modifier_groups;
+      }
+      if (Array.isArray(existingGroups)) {
+        const availabilityByOptId = new Map<string, boolean>();
+        for (const grp of modifier_groups) {
+          for (const opt of grp?.options || []) {
+            if (opt?.id && typeof opt.is_available === 'boolean') {
+              availabilityByOptId.set(opt.id, opt.is_available);
+            }
+          }
+        }
+        updatePayload.modifier_groups = existingGroups.map((grp) => ({
+          ...grp,
+          options: grp.options.map((opt) => ({
+            ...opt,
+            is_available: availabilityByOptId.has(opt.id) ? availabilityByOptId.get(opt.id)! : opt.is_available,
+          })),
+        }));
+      }
+    }
 
     let supaUpdated = false;
     if (process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
