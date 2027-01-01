@@ -76,34 +76,58 @@ object EscPosPrinter {
         }
 
         synchronized(PRINT_LOCK) {
-            var socket: BluetoothSocket? = null
-            return try {
-                val device = adapter.getRemoteDevice(macAddress)
-                socket = device.createRfcommSocketToServiceRecord(SPP_UUID)
-                socket.connect()
-                val stream = socket.outputStream
-                // Kirim bertahap (chunk 64 byte + jeda 40ms) agar buffer kecil printer 58mm tidak overflow/terpotong
-                val chunkSize = 64
-                var offset = 0
-                while (offset < data.size) {
-                    val end = minOf(offset + chunkSize, data.size)
-                    stream.write(data, offset, end - offset)
-                    stream.flush()
-                    offset = end
-                    Thread.sleep(40)
-                }
-                // Tunggu buffer Bluetooth & head printer selesai mencetak sebelum menutup socket
-                val drainWaitMs = (data.size * 3L).coerceIn(1500L, 5000L)
-                Thread.sleep(drainWaitMs)
-                Result.success(Unit)
-            } catch (e: Exception) {
-                Result.failure(e)
-            } finally {
+            val maxAttempts = 4
+            var lastError: Exception? = null
+            var hadPartialWrite = false
+
+            for (attempt in 1..maxAttempts) {
+                var socket: BluetoothSocket? = null
+                var wroteAny = false
                 try {
-                    socket?.close()
-                } catch (_: Exception) {
+                    val device = adapter.getRemoteDevice(macAddress)
+                    socket = device.createRfcommSocketToServiceRecord(SPP_UUID)
+                    socket.connect()
+                    val stream = socket.outputStream
+                    // Jika percobaan sebelumnya putus di tengah jalan, beri jarak + reset agar struk ulang utuh & jelas
+                    val payload = if (hadPartialWrite) {
+                        byteArrayOf(0x0A, 0x0A, 0x1B, 0x40) + data
+                    } else {
+                        data
+                    }
+                    // Kirim bertahap (chunk 64 byte + jeda 40ms) agar buffer kecil printer 58mm tidak overflow/terpotong
+                    val chunkSize = 64
+                    var offset = 0
+                    while (offset < payload.size) {
+                        val end = minOf(offset + chunkSize, payload.size)
+                        stream.write(payload, offset, end - offset)
+                        wroteAny = true
+                        stream.flush()
+                        offset = end
+                        Thread.sleep(40)
+                    }
+                    // Tunggu buffer Bluetooth & head printer selesai mencetak sebelum menutup socket
+                    val drainWaitMs = (payload.size * 3L).coerceIn(1500L, 5000L)
+                    Thread.sleep(drainWaitMs)
+                    return Result.success(Unit)
+                } catch (e: Exception) {
+                    lastError = e
+                    if (wroteAny) hadPartialWrite = true
+                } finally {
+                    try {
+                        socket?.close()
+                    } catch (_: Exception) {
+                    }
+                }
+                // Tunggu 2,5 detik sebelum coba lagi jika printer sedang dipakai aplikasi lain (misal Shopee)
+                if (attempt < maxAttempts) {
+                    try {
+                        Thread.sleep(2500L)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
                 }
             }
+            return Result.failure(lastError ?: IllegalStateException("Printer sedang sibuk atau terputus."))
         }
     }
 
@@ -142,8 +166,8 @@ object EscPosPrinter {
             out.write(asciiSafe.toByteArray(Charsets.US_ASCII))
         }
 
-        // Reset printer
-        out.write(byteArrayOf(esc, 0x40))
+        // Baris baru + Reset printer agar tidak terbawa format/sisa buffer aplikasi lain (misal Shopee)
+        out.write(byteArrayOf(0x0A, esc, 0x40))
 
         // Header Center
         out.write(byteArrayOf(esc, 0x61, 0x01)) // Align center

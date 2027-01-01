@@ -347,12 +347,16 @@ class MainActivity : AppCompatActivity() {
                     Result.failure(e)
                 }
                 runOnUiThread {
-                    if (result.isFailure) {
-                        Toast.makeText(
-                            this@MainActivity,
-                            "Cetak gagal: ${result.exceptionOrNull()?.message}",
-                            Toast.LENGTH_LONG
-                        ).show()
+                    if (result.isFailure && !isFinishing && !isDestroyed) {
+                        val errMsg = result.exceptionOrNull()?.message ?: "Cek koneksi Bluetooth printer"
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Gagal Cetak Struk")
+                            .setMessage("Printer sedang dipakai aplikasi lain (misal Shopee) atau koneksi Bluetooth terputus.\n\nDetail: $errMsg")
+                            .setPositiveButton("Coba Cetak Lagi") { _, _ ->
+                                printOrder(orderJson)
+                            }
+                            .setNegativeButton("Tutup", null)
+                            .show()
                     }
                 }
             }
