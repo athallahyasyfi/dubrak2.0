@@ -100,22 +100,28 @@ export class BluetoothThermalPrinter {
     this.characteristic = null;
   }
 
-  // Kirim data buffer dalam pecahan (chunks) 50-100 bytes agar tidak drop di buffer BLE
+  // Kirim data buffer dalam pecahan 20 byte (batas aman MTU BLE) + jeda agar struk panjang tidak terpotong
   private async writeChunks(data: Uint8Array): Promise<void> {
     if (!this.characteristic) {
       throw new Error('Printer belum terhubung.');
     }
 
-    const CHUNK_SIZE = 64;
+    const CHUNK_SIZE = 20;
+    const useWithResponse = Boolean(
+      this.characteristic.properties?.write && this.characteristic.writeValueWithResponse
+    );
+
     for (let i = 0; i < data.length; i += CHUNK_SIZE) {
       const chunk = data.slice(i, i + CHUNK_SIZE);
-      if (this.characteristic.writeValueWithoutResponse) {
+      if (useWithResponse) {
+        await this.characteristic.writeValueWithResponse(chunk);
+      } else if (this.characteristic.writeValueWithoutResponse) {
         await this.characteristic.writeValueWithoutResponse(chunk);
       } else {
         await this.characteristic.writeValue(chunk);
       }
-      // Delay mikro agar printer memproses buffer
-      await new Promise((res) => setTimeout(res, 20));
+      // Jeda agar buffer RAM printer thermal sempat mengosongkan antrean cetak
+      await new Promise((res) => setTimeout(res, 45));
     }
   }
 
@@ -123,6 +129,7 @@ export class BluetoothThermalPrinter {
   generateReceiptBuffer(order: Order): Uint8Array {
     const encoder = new TextEncoder();
     const parts: number[] = [];
+    const encodeAscii = (text: string) => encoder.encode(text.replace(/[^\x20-\x7E\n]/g, ' '));
 
     // ESC/POS Commands
     const ESC = 0x1b;
@@ -165,16 +172,22 @@ export class BluetoothThermalPrinter {
     
     const timeLabel = order.is_asap ? 'Sekarang (Langsung)' : `Jam ${order.pickup_scheduled_time}`;
     parts.push(...encoder.encode(formatLine('Jam Pickup', timeLabel) + '\n'));
-    parts.push(...encoder.encode(formatLine('Pelanggan', `${order.customer_name} (${order.customer_phone})`) + '\n'));
+    parts.push(...encodeAscii(formatLine('Pelanggan', `${order.customer_name} (${order.customer_phone})`) + '\n'));
 
     parts.push(...encoder.encode(divider('-') + '\n'));
 
     // Daftar Menu
     if (order.items && order.items.length > 0) {
+      const totalQty = order.items.reduce((sum, item) => sum + (item.quantity || 1), 0);
+      parts.push(ESC, 0x45, 0x01); // Bold on
+      parts.push(...encodeAscii(`TOTAL: ${order.items.length} MENU (${totalQty} PORSI)\n`));
+      parts.push(ESC, 0x45, 0x00); // Bold off
+      parts.push(...encodeAscii(divider('-') + '\n'));
+
       for (const item of order.items) {
         const itemLine = `${item.quantity}x ${item.item_name}`;
         const priceStr = formatRupiah(item.subtotal);
-        parts.push(...encoder.encode(formatLine(itemLine, priceStr) + '\n'));
+        parts.push(...encodeAscii(formatLine(itemLine, priceStr) + '\n'));
 
         // Modifiers (Sambal & Add-ons)
         if (item.modifiers && item.modifiers.length > 0) {
@@ -182,13 +195,13 @@ export class BluetoothThermalPrinter {
             const qty = (mod as any).quantity && (mod as any).quantity > 1 ? `${(mod as any).quantity}x ` : '';
             const totalModPrice = mod.price * ((mod as any).quantity || 1);
             const modPrice = totalModPrice > 0 ? `+${formatRupiah(totalModPrice)}` : '';
-            parts.push(...encoder.encode(formatLine(`   - ${qty}${mod.option_name}`, modPrice) + '\n'));
+            parts.push(...encodeAscii(formatLine(`   - ${qty}${mod.option_name}`, modPrice) + '\n'));
           }
         }
 
         // Catatan item
         if (item.notes) {
-          parts.push(...encoder.encode(`   * Catatan: ${item.notes}\n`));
+          parts.push(...encodeAscii(`   * Catatan: ${item.notes}\n`));
         }
       }
     }
@@ -203,7 +216,7 @@ export class BluetoothThermalPrinter {
 
     // Catatan Global Pesanan
     if (order.notes) {
-      parts.push(...encoder.encode(`Catatan: ${order.notes}\n`));
+      parts.push(...encodeAscii(`Catatan: ${order.notes}\n`));
     }
 
     parts.push(...encoder.encode(divider('=') + '\n'));
@@ -215,7 +228,7 @@ export class BluetoothThermalPrinter {
     parts.push(...encoder.encode('dipanggil kasir.\n'));
 
     // Feed lines & cut
-    parts.push(0x0a, 0x0a, 0x0a, 0x0a); // 4 line feeds
+    parts.push(0x0a, 0x0a, 0x0a, 0x0a, 0x0a); // 5 line feeds
 
     return new Uint8Array(parts);
   }

@@ -82,9 +82,19 @@ object EscPosPrinter {
                 socket = device.createRfcommSocketToServiceRecord(SPP_UUID)
                 socket.connect()
                 val stream = socket.outputStream
-                stream.write(data)
-                stream.flush()
-                Thread.sleep(350)
+                // Kirim bertahap (chunk 64 byte + jeda 40ms) agar buffer kecil printer 58mm tidak overflow/terpotong
+                val chunkSize = 64
+                var offset = 0
+                while (offset < data.size) {
+                    val end = minOf(offset + chunkSize, data.size)
+                    stream.write(data, offset, end - offset)
+                    stream.flush()
+                    offset = end
+                    Thread.sleep(40)
+                }
+                // Tunggu buffer Bluetooth & head printer selesai mencetak sebelum menutup socket
+                val drainWaitMs = (data.size * 3L).coerceIn(1500L, 5000L)
+                Thread.sleep(drainWaitMs)
                 Result.success(Unit)
             } catch (e: Exception) {
                 Result.failure(e)
@@ -127,7 +137,9 @@ object EscPosPrinter {
         val esc = 0x1B.toByte()
 
         fun writeText(text: String) {
-            out.write(text.toByteArray(Charsets.UTF_8))
+            // Pastikan hanya karakter ASCII tercetak agar karakter non-ASCII tidak memicu byte kontrol ESC/POS
+            val asciiSafe = text.replace(Regex("[^\\x20-\\x7E\\n]"), " ")
+            out.write(asciiSafe.toByteArray(Charsets.US_ASCII))
         }
 
         // Reset printer
@@ -179,7 +191,16 @@ object EscPosPrinter {
 
         // Items
         val items = order.optJSONArray("items")
-        if (items != null) {
+        if (items != null && items.length() > 0) {
+            var totalQty = 0
+            for (i in 0 until items.length()) {
+                totalQty += items.optJSONObject(i)?.optInt("quantity", 1) ?: 0
+            }
+            out.write(byteArrayOf(esc, 0x45, 0x01))
+            writeText("TOTAL: ${items.length()} MENU ($totalQty PORSI)\n")
+            out.write(byteArrayOf(esc, 0x45, 0x00))
+            writeText("-".repeat(32) + "\n")
+
             for (i in 0 until items.length()) {
                 val item = items.optJSONObject(i) ?: continue
                 val qty = item.optInt("quantity", 1)
@@ -229,7 +250,7 @@ object EscPosPrinter {
         writeText("Terima kasih sudah memesan!\n")
         writeText("Mohon tunggu nomor pesanan\n")
         writeText("dipanggil kasir.\n")
-        out.write(byteArrayOf(0x0A, 0x0A, 0x0A, 0x0A))
+        out.write(byteArrayOf(0x0A, 0x0A, 0x0A, 0x0A, 0x0A))
 
         return out.toByteArray()
     }
